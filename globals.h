@@ -368,9 +368,9 @@
 /* ===========================
  *			constants
  * =========================== */
-#define SCM_URL					"https://github.com/Schimmelreiter/oscam-smod"
+#define SCM_URL					"https://github.com/Schimmelreiter-E2/oscam-smod"
 #define WIKI_URL				"https://git.streamboard.info/common/oscam/-/wikis"
-#define BOARD_URL				"https://github.com/Schimmelreiter/oscam-smod/issues"
+#define BOARD_URL				"https://github.com/Schimmelreiter-E2/oscam-smod/issues"
 #ifndef CS_VERSION
 #define CS_VERSION				"2.26.11-11991"
 #endif
