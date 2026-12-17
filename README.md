@@ -1,4 +1,4 @@
-[![Build Status](https://travis-ci.org/Schimmelreiter/oscam-smod.svg?branch=master)](https://travis-ci.org/Schimmelreiter/oscam-smod)
+[![Build Status](https://travis-ci.org/Schimmelreiter-E2/oscam-smod.svg?branch=master)](https://travis-ci.org/Schimmelreiter-E2/oscam-smod)
 
 oscam-smod
 ==========
