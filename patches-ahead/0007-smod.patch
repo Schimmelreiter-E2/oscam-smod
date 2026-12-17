@@ -1422,7 +1422,7 @@ diff -Nur oscam-svn-modern-zeroconf-emu-icam-sogno-cak7/README.md oscam-svn-mode
 --- oscam-svn-modern-zeroconf-emu-icam-sogno-cak7/README.md	1970-01-01 01:00:00.000000000 +0100
 +++ oscam-svn-modern-zeroconf-emu-icam-sogno-cak7-smod/README.md	2022-12-31 13:44:02.250047948 +0100
 @@ -0,0 +1,15 @@
-+[![Build Status](https://travis-ci.org/Schimmelreiter/oscam-smod.svg?branch=master)](https://travis-ci.org/Schimmelreiter/oscam-smod)
++[![Build Status](https://travis-ci.org/Schimmelreiter-E2/oscam-smod.svg?branch=master)](https://travis-ci.org/Schimmelreiter-E2/oscam-smod)
 +
 +oscam-smod
 +==========
@@ -1464,7 +1464,7 @@ diff -Nur oscam-svn-modern-zeroconf-emu-icam-sogno-cak7/webif/status/status.html
  	<UL ID="nav">
 -		<LI CLASS="configmenu"><A HREF="http://www.streamboard.tv/oscam-addons/timeline" TARGET="_blank"><B>Oscam Modern ##CS_SVN_VERSION##</B></LI>
 -		<LI CLASS="configmenu"><A HREF="https://trac.streamboard.tv/oscam/timeline" TARGET="_blank">Timeline</A></LI>
-+		<LI CLASS="configmenu"><A HREF="https://github.com/Schimmelreiter/oscam-smod/commits/##CS_SMOD_VERSION_HASH##" TARGET="_blank"><B>##HTTPOSCAMLABEL## ##CS_VERSION## ##CS_SMOD_VERSION##</B></A></LI>
++		<LI CLASS="configmenu"><A HREF="https://github.com/Schimmelreiter-E2/oscam-smod/commits/##CS_SMOD_VERSION_HASH##" TARGET="_blank"><B>##HTTPOSCAMLABEL## ##CS_VERSION## ##CS_SMOD_VERSION##</B></A></LI>
 +		<LI CLASS="configmenu"><A HREF="https://trac.streamboard.tv/oscam/timeline" TARGET="_blank">(Trunk r##CS_SVN_VERSION##)</A></LI>
  		<LI CLASS="configmenu"><A HREF="#statusfooter">Status</A></LI>
  ##TPLPOLLINGSET##
