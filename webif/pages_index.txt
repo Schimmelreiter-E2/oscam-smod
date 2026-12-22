@@ -11,6 +11,7 @@ JSONCACHEEXBIT                api.json/cacheexbit.json                          
 JSONCACHEEXAIOBIT             api.json/cacheexaiobit.json                                 CS_CACHEEX_AIO
 JSONENTITLEMENTS              api.json/entitlements.json
 JSONENTITLEMENTBIT            api.json/entitlementbit.json
+JSONERROR                     api.json/error.json
 JSONFOOTER                    api.json/footer.json
 JSONHEADER                    api.json/header.json
 JSONREADER                    api.json/reader.json
@@ -60,6 +61,7 @@ CONFIGCAMD35                  config/camd35.html                                
 CONFIGCAMD35TCP               config/camd35tcp.html                                       MODULE_CAMD35_TCP
 CONFIGCCCAM                   config/cccam.html                                           MODULE_CCCAM
 CONFIGCCCAMCTRL               config/cccam_control.html                                   MODULE_CCCSHARE
+CONFIGCCCAMSHARE              config/cccam_share.html                                     MODULE_CCCSHARE
 CONFIGCONTENT                 config/config.html
 CONFIGDVBAPI                  config/dvbapi.html                                          HAVE_DVBAPI
 EXTENDEDCWAPI                 config/dvbapi_extended_cw_api.html                          WITH_EXTENDED_CW,WITH_EMU
@@ -185,6 +187,7 @@ REFRESH                       include/refresh.html
 
 CLEARLOG                      logmenu/log_clearlog.html
 CLEARUSERLOG                  logmenu/log_clearuserlog.html
+DOWNLOADLOG                   logmenu/log_downloadlog.html
 LOGMENUDISABLELOG             logmenu/log_disablelogmenu.html
 LOGMENUFILTERFORM             logmenu/log_filterform.html
 LOGMENUONOFF                  logmenu/log_logmenuonoff.html

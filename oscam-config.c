@@ -113,33 +113,8 @@ static void chk_entry4sidtab(char *value, struct s_sidtab *sidtab, int32_t what)
 	char *ptr, *saveptr1 = NULL;
 	uint16_t *slist = (uint16_t *) 0;
 	uint32_t *llist = (uint32_t *) 0;
-#ifdef CS_CACHEEX_AIO
-	uint8_t disablecrccws_only_for_exception = 0;
-	uint8_t no_wait_time = 0;
-	uint8_t lg_only_exception = 0;
-#endif
 	char buf[cs_strlen(value) + 1];
 	cs_strncpy(buf, value, sizeof(buf));
-
-#ifdef CS_CACHEEX_AIO
-	if(what == 5) // lg_only_exception
-	{
-		sidtab->lg_only_exception = a2i(buf, sizeof(lg_only_exception));
-		return;
-	}
-
-	if(what == 4) // no_wait_time
-	{
-		sidtab->no_wait_time = a2i(buf, sizeof(no_wait_time));
-		return;
-	}
-
-	if(what == 3) // disablecrccws_only_for_exception
-	{
-		sidtab->disablecrccws_only_for_exception = a2i(buf, sizeof(disablecrccws_only_for_exception));
-		return;
-	}
-#endif
 
 	b = (what == 1) ? sizeof(uint32_t) : sizeof(uint16_t);
 
@@ -212,17 +187,17 @@ void chk_sidtab(char *token, char *value, struct s_sidtab *sidtab)
 #ifdef CS_CACHEEX_AIO
 	if(!strcmp(token, "disablecrccws_only_for_exception"))
 	{
-		chk_entry4sidtab(value, sidtab, 3);
+		sidtab->disablecrccws_only_for_exception = (strToIntVal(value, 0) > 0) ? 1 : 0;
 		return;
 	}
 	if(!strcmp(token, "no_wait_time"))
 	{
-		chk_entry4sidtab(value, sidtab, 4);
+		sidtab->no_wait_time = (strToIntVal(value, 0) > 0) ? 1 : 0;
 		return;
 	}
 	if(!strcmp(token, "lg_only_exception"))
 	{
-		chk_entry4sidtab(value, sidtab, 5);
+		sidtab->lg_only_exception = (strToIntVal(value, 0) > 0) ? 1 : 0;
 		return;
 	}
 #endif
@@ -1650,6 +1625,9 @@ int32_t chk_cccam_cfg_F_more(char *line,struct s_auth * account)
 	return 0;
 }
 
+/* smod: list that CCcam.cfg readers are added to while the readerdb is (re)loaded */
+LLIST *cccamcfg_reader_list = NULL;
+
 void * read_cccamcfg(int32_t mode)
 {
 	struct s_auth *authptr = NULL;
@@ -1733,7 +1711,8 @@ void * read_cccamcfg(int32_t mode)
 			if(!proto || ret < paracount)continue;
 
 			int32_t found=0;
-			LL_ITER itr = ll_iter_create(configured_readers);
+			LLIST *reader_list = cccamcfg_reader_list ? cccamcfg_reader_list : configured_readers;
+			LL_ITER itr = ll_iter_create(reader_list);
 			struct s_reader *prdr=NULL;
 			while((prdr = ll_iter_next(&itr))){
 				if( strcasecmp(prdr->device,host) == 0 && prdr->r_port == port &&
@@ -1777,7 +1756,7 @@ void * read_cccamcfg(int32_t mode)
 				chk_reader("connectoninit", connectoninit, rdr);
 			}
 
-			ll_append(configured_readers, rdr);
+			ll_append(reader_list, rdr);
 			cs_debug_mask(D_READER,"Add reader device=%s,%d (typ:0x%X, protocol=%s) from CCcam.cfg",rdr->device, rdr->r_port, rdr->typ, proto);
 		}
 		else if (line[0]=='F' && line[1]==':' && mode==CCCAMCFGUSER){
