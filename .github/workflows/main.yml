@@ -2,9 +2,9 @@ name: oscam smod
 
 on:
   push:
-    branches: [ master, oscam-smod-trunk-cak7, oscam-smod-family-cak7 ]
+    branches: [ master, oscam-smod-family-cak7 ]
   pull_request:
-    branches: [ master, oscam-smod-trunk-cak7, oscam-smod-family-cak7 ]
+    branches: [ master, oscam-smod-family-cak7 ]
 
 jobs:
   build:

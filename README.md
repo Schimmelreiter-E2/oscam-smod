@@ -10,8 +10,9 @@ and
 
 Branches
 --------
-- `oscam-smod-trunk-cak7`: Nagra CAK7 (Merlin) code exactly as in oscam trunk
+- `master` (default): Nagra CAK7 (Merlin) code exactly as in oscam trunk
 - `oscam-smod-family-cak7`: Nagra CAK7 (Merlin) code from the family forum patch (`patches-ahead/0006-CAK7.patch`)
+- `r11720-emu798`: old state of `master` (trunk r11720, emu 798), no longer updated
 
 Updating from trunk
 -------------------
