@@ -969,7 +969,7 @@ do
 		break
 	;;
 	'-r'|'--oscam-revision')
-		revision=$(echo $(git rev-list --count HEAD 2>/dev/null; git rev-list --all --max-count=1 2>/dev/null | cut -c1-7) | sed -e "s| |+|g")
+		revision=$(echo $(git rev-list --count HEAD 2>/dev/null; git rev-list --max-count=1 HEAD 2>/dev/null | cut -c1-7) | sed -e "s| |+|g")
 		if [ -n "$revision" ]; then
 			revision="git+$revision+svn$(grep "^#define CS_VERSION" globals.h | cut -d\" -f2 | sed "s/.*-//")+emu$(grep EMU_VERSION module-emulator-osemu.h | awk '{ print $3 }')"
 		else
