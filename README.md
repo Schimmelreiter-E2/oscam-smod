@@ -1,5 +1,3 @@
-[![Build Status](https://travis-ci.org/Schimmelreiter-E2/oscam-smod.svg?branch=master)](https://travis-ci.org/Schimmelreiter-E2/oscam-smod)
-
 oscam-smod
 ==========
  
@@ -9,6 +7,11 @@ This variant of oscam combines the benefits of
 and
 - oscam-emu (https://github.com/oscam-emu/oscam-patched/commits/master)
 - auto-configuration for many cards incl. HD+, Sky DE, TivuSat, ...  (WITH_CARDLIST)
+
+Status
+------
+This is the old state of `master` (trunk r11720, emu 798) and no longer updated.
+Please use [`master`](https://github.com/Schimmelreiter-E2/oscam-smod/tree/master) for current versions.
 
 License
 -------
