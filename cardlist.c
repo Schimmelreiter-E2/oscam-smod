@@ -106,6 +106,18 @@ EMM_UNKNOWN: 8
 SUM EMM for Value
 */
 
+// cak7_mode and force_irdeto only exist in struct s_reader when the matching card system is built in
+#ifdef READER_NAGRA_MERLIN
+#define RDR_CAK7_MODE(rdr) ((rdr)->cak7_mode)
+#else
+#define RDR_CAK7_MODE(rdr) 0
+#endif
+#ifdef READER_IRDETO
+#define RDR_FORCE_IRDETO(rdr) ((rdr)->force_irdeto)
+#else
+#define RDR_FORCE_IRDETO(rdr) 0
+#endif
+
 struct atrlist current;
 
 void findatr(struct s_reader *reader) {
@@ -238,7 +250,7 @@ void findatr(struct s_reader *reader) {
 #endif
 	} else if (strncmp(current.atr, "3B 78 12 00 00 54 C4 03 00 8F F1 90 00", 38) == 0) {
 		/* more providers: ? */
-		if (!reader->force_irdeto) {
+		if (!RDR_FORCE_IRDETO(reader)) {
 			strcpy(current.providername, "ICE CW-Mode");
 #ifdef READER_CRYPTOWORKS
 			reader->needsglobalfirst = 1;
@@ -322,7 +334,7 @@ void findatr(struct s_reader *reader) {
 			// HD+ HD01 RevGC6 (DE) (1830/Sat)
 			strncmp(current.atr, "3F FF 95 00 FF 91 81 71 FE 47 00 44 4E 41 53 50 31 34 32 20 52 65 76 47 43 36 61", 80) == 0 ||
 			// HD+ HD02 (DE) (1843/Sat)
-			(strncmp(current.atr, "3F FF 95 00 FF 91 81 71 A0 47 00 44 4E 41 53 50 31 38 30 20 4D 65 72 30 30 30 28", 80) == 0 && (!reader->cak7_mode))) {
+			(strncmp(current.atr, "3F FF 95 00 FF 91 81 71 A0 47 00 44 4E 41 53 50 31 38 30 20 4D 65 72 30 30 30 28", 80) == 0 && (!RDR_CAK7_MODE(reader)))) {
 		strcpy(current.providername, "Astra HD+ HD01/HD02");
 #ifdef READER_NAGRA
 		if (hd_boxkey[sizeof(hd_boxkey) - 1]) {
@@ -333,14 +345,16 @@ void findatr(struct s_reader *reader) {
 		} else {
 			rdr_log(reader, "no keys built in, use config values boxkey + rsakey");
 		}
+#ifdef READER_NAGRA_MERLIN
 		reader->cak7_mode = 0;
+#endif
 		reader->blockemm = (12 | reader->blockemm);
 #else
 		strcpy(current.info, " - but card system NAGRA not built in!");
 #endif
 	} else if (
 			// HD+ HD02 (DE) (1843/Sat)
-			(strncmp(current.atr, "3F FF 95 00 FF 91 81 71 A0 47 00 44 4E 41 53 50 31 38 30 20 4D 65 72 30 30 30 28", 80) == 0 && (reader->cak7_mode)) ||
+			(strncmp(current.atr, "3F FF 95 00 FF 91 81 71 A0 47 00 44 4E 41 53 50 31 38 30 20 4D 65 72 30 30 30 28", 80) == 0 && (RDR_CAK7_MODE(reader))) ||
 			// HD+ HD03 (DE) (1860/Sat)
 			strncmp(current.atr, "3F FF 95 00 FF 91 81 71 A0 47 00 44 4E 41 53 50 31 39 30 20 4D 65 72 51 32 35 4F", 80) == 0 ||
 			// HD03a (DE) (1860/Sat)
@@ -353,7 +367,7 @@ void findatr(struct s_reader *reader) {
 			strncmp(current.atr, "3F FF 95 00 FF 91 81 71 FE 57 00 44 4E 41 53 50 34 32 30 20 52 65 76 53 36 34 13", 80) == 0 ||
 			// HD05 (DE) (186A/Sat)
 			strncmp(current.atr, "3F FF 95 00 FF 91 81 71 FE 57 00 44 4E 41 53 50 34 35 30 20 52 65 76 57 36 30 14", 80) == 0) {
-		if (reader->cak7_mode) {
+		if (RDR_CAK7_MODE(reader)) {
 			strcpy(current.providername, "Astra HD+ HD02/HD03/HD04/HD05");
 		} else {
 			strcpy(current.providername, "Astra HD+ HD03/HD04/HD05");
