@@ -595,9 +595,6 @@ void kill_all_clients(void)
 				cs_log("killing client %s", cl->account->usr);
 			}
 			kill_thread(cl);
-#ifdef CS_CACHEEX_AIO
-			ll_destroy_data(&cl->ll_cacheex_stats);
-#endif
 		}
 	}
 	NULLFREE(processUsername);
@@ -890,6 +887,16 @@ void free_client(struct s_client *cl)
 	if(cl->pfd)
 	{
 		close(cl->pfd);
+		cl->pfd = 0;
+	}
+
+	if(rdr)
+	{
+		uint64_t restart_id = reader_cleanup_get_id(rdr);
+		if(reader_cleanup_done(rdr, cl) && restart_id)
+		{
+			restart_cardreader_by_id(restart_id);
+		}
 	}
 
 	// Clean all remaining structures
@@ -903,6 +910,9 @@ void free_client(struct s_client *cl)
 	}
 
 	ll_destroy_data(&cl->cascadeusers);
+#ifdef CS_CACHEEX
+	ll_destroy_data(&cl->ll_cacheex_stats);
+#endif
 
 	ftab_clear(&cl->ftab);
 	ftab_clear(&cl->fchid);

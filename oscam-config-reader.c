@@ -17,9 +17,7 @@
 #ifdef MODULE_GBOX
 #include "module-gbox.h"
 #endif
-#ifdef CS_CACHEEX_AIO
 #include "module-cacheex.h"
-#endif
 
 #define cs_srvr "oscam.server"
 
@@ -1057,9 +1055,14 @@ static void parallelfactor_fn(const char *token, char *value, void *setting, FIL
 			{
 				*sep = '\0';  // Split at separator
 				int32_t integer_part = atoi(tmp);
-				int32_t decimal_part = atoi(sep + 1);
-				// Calculate decimal value (assuming 1 decimal place)
-				rdr->parallelfactor = (float)integer_part + (float)decimal_part / 10.0f;
+				float frac = 0.0f, divisor = 10.0f;
+				char *p;
+				for(p = sep + 1; *p >= '0' && *p <= '9'; p++)
+				{
+					frac += (float)(*p - '0') / divisor;
+					divisor *= 10.0f;
+				}
+				rdr->parallelfactor = (integer_part < 0 || tmp[0] == '-') ? -1.0f : (float)integer_part + frac;
 			}
 			else
 			{
@@ -1124,10 +1127,12 @@ void reader_fixups_fn(void *var)
 #endif
 
 #ifdef CS_CACHEEX_AIO
+	cacheex_filter_wrlock();
 	caidtab2ftab_add(&rdr->cacheex.localgenerated_only_in_caidtab, &rdr->cacheex.lg_only_in_tab);
 	caidtab_clear(&rdr->cacheex.localgenerated_only_in_caidtab);
 	caidtab2ftab_add(&rdr->cacheex.localgenerated_only_caidtab, &rdr->cacheex.lg_only_tab);
 	caidtab_clear(&rdr->cacheex.localgenerated_only_caidtab);
+	cacheex_filter_unlock();
 #endif
 
 	if(is_cascading_reader(rdr) && (rdr->typ == R_CAMD35 || rdr->typ == R_CS378X))
@@ -1141,46 +1146,76 @@ void reader_fixups_fn(void *var)
 			{ rdr->keepalive = 0; } // with NO-cacheex, and UDP, keepalive is not required!
 	}
 
-	// Allocate/reallocate parallel_slots if maxparallel changed
+	// Allocate parallel_slots on first setup; size changes require OSCam restart
 	// Two separate arrays: active slots (maxparallel) and pending slots (round(maxparallel * parallelfactor))
 	if(rdr->maxparallel > 0)
 	{
 		// Set default parallelfactor if negative (not configured)
 		// parallelfactor = 0 is valid (disables pending slots)
 		if(rdr->parallelfactor < 0)
-			rdr->parallelfactor = 1.5;
+			{ rdr->parallelfactor = 1.5f; }
 
-		// Calculate pending slots size: round(maxparallel * parallelfactor) without math.h
-		// parallelfactor = 0 means no pending slots (zapping support disabled)
-		int32_t pending_size = (int32_t)(rdr->maxparallel * rdr->parallelfactor + 0.5);
-
-		// Only allocate if not yet allocated (first time setup)
-		// Size changes require OSCam restart to take effect
 		if(!rdr->parallel_slots)
 		{
-			if(!cs_malloc(&rdr->parallel_slots, rdr->maxparallel * sizeof(struct s_parallel_slot)))
-				{ rdr->maxparallel = 0; }  // disable on allocation failure
-			else if(pending_size > 0 && !cs_malloc(&rdr->parallel_slots_prov, pending_size * sizeof(struct s_parallel_slot)))
+			int32_t active_size = rdr->maxparallel;
+			int32_t pending_size = 0;
+
+			if(rdr->parallelfactor > 0.0f)
 			{
-				NULLFREE(rdr->parallel_slots);  // free first array on second failure
+				double p = (double)active_size * rdr->parallelfactor + 0.5;
+				if(p > (double)INT32_MAX || (size_t)p > SIZE_MAX / sizeof(struct s_parallel_slot))
+					{ active_size = 0; }
+				else
+					{ pending_size = (p < 1.0) ? 1 : (int32_t)p; }
+			}
+
+			if(active_size <= 0 || (size_t)active_size > SIZE_MAX / sizeof(struct s_parallel_slot))
+			{
 				rdr->maxparallel = 0;
 			}
 			else
 			{
-				cs_lock_create(__func__, &rdr->parallel_lock, "parallel_lock", 5000);
-				rdr->blocked_services = ll_create("blocked_services");
+				struct s_parallel_slot *slots = NULL;
+				struct s_parallel_slot *prov = NULL;
+				if(!cs_malloc(&slots, (size_t)active_size * sizeof(struct s_parallel_slot)))
+				{
+					rdr->maxparallel = 0; // disable on allocation failure
+				}
+				else if(pending_size > 0 && !cs_malloc(&prov, (size_t)pending_size * sizeof(struct s_parallel_slot)))
+				{
+					NULLFREE(slots); // free first array on second failure
+					rdr->maxparallel = 0;
+				}
+				else
+				{
+					if(!rdr->parallel_lock.name)
+						{ cs_lock_create(__func__, &rdr->parallel_lock, "parallel_lock", 5000); }
+					cs_writelock(__func__, &rdr->parallel_lock);
+					if(!rdr->blocked_services)
+						{ rdr->blocked_services = ll_create("blocked_services"); }
+					rdr->parallel_slots = slots;
+					rdr->parallel_slots_prov = prov;
+					rdr->parallel_slots_size = active_size;
+					rdr->parallel_slots_prov_size = prov ? pending_size : 0;
+					rdr->parallel_full = 0;
+					cs_writeunlock(__func__, &rdr->parallel_lock);
+				}
 			}
-
-			rdr->parallel_full = 0;  // reset full flag
 		}
 	}
-	else if(rdr->parallel_slots || rdr->parallel_slots_prov)
+	else if(rdr->parallel_slots || rdr->parallel_slots_prov || rdr->blocked_services)
 	{
-		// maxparallel was disabled, free the slots
+		// maxparallel was disabled, free the slots safely under lock
+		if(rdr->parallel_lock.name)
+			{ cs_writelock(__func__, &rdr->parallel_lock); }
+		rdr->parallel_slots_size = 0;
+		rdr->parallel_slots_prov_size = 0;
 		NULLFREE(rdr->parallel_slots);
 		NULLFREE(rdr->parallel_slots_prov);
 		ll_destroy_data(&rdr->blocked_services);
 		rdr->parallel_full = 0;
+		if(rdr->parallel_lock.name)
+			{ cs_writeunlock(__func__, &rdr->parallel_lock); }
 	}
 }
 
@@ -1249,12 +1284,12 @@ static const struct config_list reader_opts[] =
 	DEF_OPT_UINT8("cacheex_lg_only_remote_settings", OFS(cacheex.lg_only_remote_settings), 1),
 	DEF_OPT_UINT8("cacheex_localgenerated_only"   , OFS(cacheex.localgenerated_only),     0),
 	DEF_OPT_FUNC("cacheex_localgenerated_only_caid", OFS(cacheex.localgenerated_only_caidtab), check_caidtab_fn),
-	DEF_OPT_FUNC_X("cacheex_lg_only_tab"          , OFS(cacheex.lg_only_tab),             ftab_fn, FTAB_ACCOUNT),
+	DEF_OPT_FUNC("cacheex_lg_only_tab"            , OFS(cacheex.lg_only_tab),             cacheex_ftab_fn),
 	DEF_OPT_UINT8("cacheex_lg_only_in_aio_only"	  , OFS(cacheex.lg_only_in_aio_only),     0),
 	DEF_OPT_UINT8("cacheex_localgenerated_only_in", OFS(cacheex.localgenerated_only_in),  0),
 	DEF_OPT_FUNC("cacheex_localgenerated_only_in_caid", OFS(cacheex.localgenerated_only_in_caidtab), check_caidtab_fn),
-	DEF_OPT_FUNC_X("cacheex_lg_only_in_tab"       , OFS(cacheex.lg_only_in_tab),          ftab_fn, FTAB_ACCOUNT),
-	DEF_OPT_FUNC("cacheex_nopushafter"            , OFS(cacheex.cacheex_nopushafter_tab), caidvaluetab_fn),
+	DEF_OPT_FUNC("cacheex_lg_only_in_tab"         , OFS(cacheex.lg_only_in_tab),          cacheex_ftab_fn),
+	DEF_OPT_FUNC("cacheex_nopushafter"            , OFS(cacheex.cacheex_nopushafter_tab), cacheex_caidvaluetab_fn),
 #endif
 #endif
 	DEF_OPT_FUNC("caid"                           , OFS(ctab),                            reader_caid_fn),
@@ -1569,39 +1604,67 @@ void reader_set_defaults(struct s_reader *rdr)
 	config_list_set_defaults(reader_opts, rdr);
 }
 
-int32_t init_readerdb(void)
+static int32_t free_reader_list(LLIST **list)
 {
-	configured_readers = ll_create("configured_readers");
-	tmp_conf=0;
+	int32_t count = 0;
+	if(!list || !*list)
+		{ return 0; }
+	struct s_reader *rdr;
+	LL_ITER itr = ll_iter_create(*list);
+	while((rdr = ll_iter_next(&itr)))
+	{
+		free_reader(rdr);
+		count++;
+	}
+	ll_destroy(list);
+	return count;
+}
+
+static int32_t load_readerdb(LLIST **out_readers)
+{
+	tmp_conf = 0;
 	FILE *fp = open_config_file(cs_srvr);
 	if(!fp)
 	{
-		fp = conf_file(cs_srvr);
-		if (!fp){
-			return 1;
-		}
+		fp = conf_file(cs_srvr); // smod: create a default oscam.server
+		if(!fp)
+			{ return 1; }
 	}
 
 	int32_t tag = 0;
 	char *value, *token;
 
 	if(!cs_malloc(&token, MAXLINESIZE))
-		{ return 1; }
+	{
+		fclose(fp);
+		return 1;
+	}
 
-	if(!configured_readers)
-		configured_readers = ll_create("configured_readers");
+	LLIST *readers = ll_create("configured_readers");
+	if(!readers)
+	{
+		NULLFREE(token);
+		fclose(fp);
+		return 1;
+	}
 
-	if(cfg.cc_cfgfile)
+	if(cfg.cc_cfgfile) // smod: readers from CCcam.cfg
+	{
+		cccamcfg_reader_list = readers;
 		read_cccamcfg(CCCAMCFGREADER);
+		cccamcfg_reader_list = NULL;
+	}
 
 	struct s_reader *rdr;
 	if(!cs_malloc(&rdr, sizeof(struct s_reader)))
 	{
+		free_reader_list(&readers);
 		NULLFREE(token);
+		fclose(fp);
 		return 1;
 	}
 
-	ll_append(configured_readers, rdr);
+	ll_append(readers, rdr);
 	while(fgets(token, MAXLINESIZE, fp))
 	{
 		int32_t l;
@@ -1614,11 +1677,15 @@ int32_t init_readerdb(void)
 			if(rdr->label[0] && rdr->typ)
 			{
 				struct s_reader *newreader;
-				if(cs_malloc(&newreader, sizeof(struct s_reader)))
+				if(!cs_malloc(&newreader, sizeof(struct s_reader)))
 				{
-					ll_append(configured_readers, newreader);
-					rdr = newreader;
+					free_reader_list(&readers);
+					NULLFREE(token);
+					fclose(fp);
+					return 1;
 				}
+				ll_append(readers, newreader);
+				rdr = newreader;
 			}
 			reader_set_defaults(rdr);
 			continue;
@@ -1632,15 +1699,17 @@ int32_t init_readerdb(void)
 		chk_reader(trim(strtolower(token)), trim(value), rdr);
 	}
 	NULLFREE(token);
-	LL_ITER itr = ll_iter_create(configured_readers);
-	while((rdr = ll_iter_next(&itr)) && rdr->from_cccam_cfg)   //free duplicate reader
+	LL_ITER itr = ll_iter_create(readers);
+	while((rdr = ll_iter_next(&itr)) && rdr->from_cccam_cfg) // smod: drop CCcam.cfg readers also defined in oscam.server
 	{
 		struct s_reader *rdr2;
-		LL_ITER iter = ll_iter_create(configured_readers);
-		while((rdr2 = ll_iter_next(&iter))){
+		LL_ITER iter = ll_iter_create(readers);
+		while((rdr2 = ll_iter_next(&iter)))
+		{
 			if(rdr != rdr2 && !strcmp(rdr->device, rdr2->device)
-			   && rdr->r_port == rdr2->r_port && !strcmp(rdr->r_usr,rdr2->r_usr)
-			   && !strcmp(rdr->r_pwd, rdr2->r_pwd)){
+			   && rdr->r_port == rdr2->r_port && !strcmp(rdr->r_usr, rdr2->r_usr)
+			   && !strcmp(rdr->r_pwd, rdr2->r_pwd))
+			{
 				rdr = ll_iter_remove(&itr);
 				free_reader(rdr);
 				break;
@@ -1648,21 +1717,35 @@ int32_t init_readerdb(void)
 		}
 	}
 
-	itr = ll_iter_create(configured_readers);
-	while((rdr = ll_iter_next(&itr)))   //build active readers list
+	itr = ll_iter_create(readers);
+	while((rdr = ll_iter_next(&itr))) // build active readers list
 	{
 		reader_fixups_fn(rdr);
 		module_reader_set(rdr);
 	}
 	fclose(fp);
-	return (0);
+	*out_readers = readers;
+	return 0;
+}
+
+int32_t init_readerdb(void)
+{
+	LLIST *readers = NULL;
+	if(load_readerdb(&readers) != 0)
+	{
+		configured_readers = ll_create("configured_readers");
+		return 1;
+	}
+	configured_readers = readers;
+	return 0;
 }
 
 void free_reader(struct s_reader *rdr)
 {
 	NULLFREE(rdr->emmfile);
-	if(rdr->parallel_slots || rdr->parallel_slots_prov)
-		{ cs_lock_destroy(__func__, &rdr->parallel_lock); }
+	cs_lock_destroy(__func__, &rdr->parallel_lock);
+	rdr->parallel_slots_size = 0;
+	rdr->parallel_slots_prov_size = 0;
 	NULLFREE(rdr->parallel_slots);
 	NULLFREE(rdr->parallel_slots_prov);
 	ll_destroy_data(&rdr->blocked_services);
@@ -1684,6 +1767,7 @@ void free_reader(struct s_reader *rdr)
 
 	caidtab_clear(&rdr->ctab);
 #ifdef CS_CACHEEX
+	cacheex_filter_wrlock();
 	cecspvaluetab_clear(&rdr->cacheex.filter_caidtab);
 #ifdef CS_CACHEEX_AIO
 	caidtab_clear(&rdr->cacheex.localgenerated_only_caidtab);
@@ -1692,6 +1776,7 @@ void free_reader(struct s_reader *rdr)
 	ftab_clear(&rdr->cacheex.lg_only_in_tab);
 	caidvaluetab_clear(&rdr->cacheex.cacheex_nopushafter_tab);
 #endif
+	cacheex_filter_unlock();
 #endif
 	lb_destroy_stats(rdr);
 
@@ -1714,16 +1799,8 @@ void free_reader(struct s_reader *rdr)
 
 int32_t free_readerdb(void)
 {
-	int count = 0;
-	struct s_reader *rdr;
-	LL_ITER itr = ll_iter_create(configured_readers);
-	while((rdr = ll_iter_next(&itr)))
-	{
-		free_reader(rdr);
-		count++;
-	}
+	int32_t count = free_reader_list(&configured_readers);
 	cs_log("readerdb %d readers freed", count);
-	ll_destroy(&configured_readers);
 	return count;
 }
 
@@ -1749,15 +1826,228 @@ int32_t write_server(void)
 
 void reload_readerdb(void)
 {
-	struct s_reader *rdr;
+	LLIST *new_readers = NULL;
+	if(load_readerdb(&new_readers) != 0)
+	{
+		cs_log("readerdb reload failed: keeping existing readers");
+		return;
+	}
+
+	cs_readlock(__func__, &readerlist_lock);
+	int32_t cap = ll_count(configured_readers);
+	cs_readunlock(__func__, &readerlist_lock);
+
+	struct s_reader **old_list = NULL;
+	int8_t *saved_enable = NULL;
+	struct s_client **pending_owners = NULL;
+	uint8_t *stop_states = NULL;
+	bool *done_flags = NULL;
+	if(cap > 0)
+	{
+		if(!cs_malloc(&old_list, (size_t)cap * sizeof(*old_list)) ||
+		   !cs_malloc(&saved_enable, (size_t)cap * sizeof(*saved_enable)) ||
+		   !cs_malloc(&pending_owners, (size_t)cap * sizeof(*pending_owners)) ||
+		   !cs_malloc(&stop_states, (size_t)cap * sizeof(*stop_states)) ||
+		   !cs_malloc(&done_flags, (size_t)cap * sizeof(*done_flags)))
+		{
+			NULLFREE(old_list);
+			NULLFREE(saved_enable);
+			NULLFREE(pending_owners);
+			NULLFREE(stop_states);
+			NULLFREE(done_flags);
+			free_reader_list(&new_readers);
+			cs_log("readerdb reload aborted: out of memory");
+			return;
+		}
+	}
+
+	int32_t n = 0;
+	bool ok = true;
+	cs_readlock(__func__, &readerlist_lock);
 	LL_ITER itr = ll_iter_create(configured_readers);
+	struct s_reader *rdr;
 	while((rdr = ll_iter_next(&itr)))
 	{
-		// disable the current reader
-		rdr->enable = 0;
-		restart_cardreader(rdr,1);
+		if(n >= cap)
+		{
+			cs_log("readerdb reload aborted: configured_readers grew concurrently");
+			ok = false;
+			break;
+		}
+		if(!reader_cleanup_try_retire(rdr))
+		{
+			cs_log("readerdb reload aborted: reader %s is already retiring", rdr->label);
+			ok = false;
+			break;
+		}
+		old_list[n] = rdr;
+		saved_enable[n] = rdr->enable;
+		n++;
 	}
-	free_readerdb(); // release the old readerdb
-	init_readerdb(); // reload the new readerdb
+	cs_readunlock(__func__, &readerlist_lock);
+
+	int32_t pending_count = 0;
+	int32_t i;
+	if(ok && n > 0)
+	{
+		int32_t failed_idx = request_stop_cardreaders(old_list, n, pending_owners, stop_states);
+		if(failed_idx >= 0)
+		{
+			cs_log("readerdb reload aborted: failed to schedule shutdown for reader %s", old_list[failed_idx]->label);
+			ok = false;
+		}
+		else
+		{
+			for(i = 0; i < n; i++)
+			{
+				if(stop_states[i] == READER_STOP_PENDING)
+				{
+					pending_count++;
+				}
+			}
+		}
+	}
+
+	if(ok && pending_count > 0)
+	{
+		struct timespec deadline;
+		reader_cleanup_deadline(&deadline, READER_CLEANUP_TIMEOUT_MS);
+		bool waited_all = reader_cleanup_wait_batch(old_list, pending_owners, done_flags, n, &deadline);
+
+		int32_t timed_out = 0;
+		for(i = 0; i < n; i++)
+		{
+			if(stop_states[i] != READER_STOP_PENDING)
+			{
+				continue;
+			}
+			if(done_flags[i])
+			{
+				finish_stop_cardreader(old_list[i]);
+				if(reader_cleanup_owner(old_list[i]) == NULL)
+				{
+					stop_states[i] = READER_STOP_DONE;
+				}
+				else
+				{
+					done_flags[i] = false;
+					timed_out++;
+				}
+			}
+			else
+			{
+				timed_out++;
+			}
+		}
+
+		if(!waited_all || timed_out > 0)
+		{
+			for(i = 0; i < n; i++)
+			{
+				if(stop_states[i] == READER_STOP_PENDING)
+				{
+					rdr_log(old_list[i], "WARNING: timed out waiting for old reader thread cleanup after %d ms", READER_CLEANUP_TIMEOUT_MS);
+					cs_log("readerdb reload aborted: reader %s cleanup did not complete", old_list[i]->label);
+				}
+			}
+			if(timed_out > 1)
+			{
+				cs_log("readerdb reload aborted: %d readers did not complete cleanup within %d ms", timed_out, READER_CLEANUP_TIMEOUT_MS);
+			}
+			ok = false;
+		}
+	}
+
+	LLIST *old_readers = NULL;
+	if(ok)
+	{
+		cs_writelock(__func__, &readerlist_lock);
+		for(i = 0; i < n; i++)
+		{
+			if(reader_cleanup_owner(old_list[i]) != NULL)
+			{
+				cs_log("readerdb reload aborted: reader %s still has an active owner", old_list[i]->label);
+				ok = false;
+				break;
+			}
+		}
+		int32_t seen = 0;
+		if(ok)
+		{
+			LL_ITER verify_itr = ll_iter_create(configured_readers);
+			while((rdr = ll_iter_next(&verify_itr)))
+			{
+				bool in_snapshot = false;
+				for(i = 0; i < n; i++)
+				{
+					if(old_list[i] == rdr)
+					{
+						in_snapshot = true;
+						break;
+					}
+				}
+				if(!in_snapshot)
+				{
+					cs_log("readerdb reload aborted: reader %s added concurrently", rdr->label);
+					ok = false;
+					break;
+				}
+				seen++;
+			}
+		}
+		if(ok && seen != n)
+		{
+			cs_log("readerdb reload aborted: configured_readers changed concurrently");
+			ok = false;
+		}
+		if(ok)
+		{
+			old_readers = configured_readers;
+			configured_readers = new_readers;
+		}
+		cs_writeunlock(__func__, &readerlist_lock);
+	}
+
+	if(!ok)
+	{
+		for(i = 0; i < n; i++)
+		{
+			uint64_t restart_id = reader_cleanup_get_id(old_list[i]);
+			bool check_unowned = false;
+			bool arm_if_owned = false;
+			if(saved_enable[i])
+			{
+				old_list[i]->enable = saved_enable[i];
+				/* Any enabled reader that lost ownership during retirement (stopped by reload
+				   or exited concurrently) must be restarted; any enabled reader with an
+				   outstanding shutdown gets deferred restart on late cleanup. Readers that
+				   remained operational (NONE or FAILED) stay active while preserving any
+				   previously armed deferred restart. */
+				check_unowned = true;
+				arm_if_owned = (stop_states[i] == READER_STOP_PENDING);
+			}
+			bool restart_now = reader_cleanup_unretire_and_arm(old_list[i], check_unowned, arm_if_owned);
+			if(restart_now && restart_id)
+			{
+				restart_cardreader_by_id(restart_id);
+			}
+		}
+		NULLFREE(old_list);
+		NULLFREE(saved_enable);
+		NULLFREE(pending_owners);
+		NULLFREE(stop_states);
+		NULLFREE(done_flags);
+		free_reader_list(&new_readers);
+		return;
+	}
+
+	NULLFREE(old_list);
+	NULLFREE(saved_enable);
+	NULLFREE(pending_owners);
+	NULLFREE(stop_states);
+	NULLFREE(done_flags);
+
+	int32_t count = free_reader_list(&old_readers); // release the old readerdb
+	cs_log("readerdb %d readers freed", count);
 	init_cardreader(); // start the readers
 }

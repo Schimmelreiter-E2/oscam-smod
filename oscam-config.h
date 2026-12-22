@@ -1,6 +1,8 @@
 #ifndef OSCAM_CONFIG_H_
 #define OSCAM_CONFIG_H_
 
+#define DEFAULT_NICE 99
+
 char *get_config_filename(char *dest, size_t destlen, const char *filename);
 
 int32_t init_config(void);
@@ -49,6 +51,10 @@ void check_caidtab_fn(const char *token, char *value, void *setting, FILE *f);
 void caidvaluetab_fn(const char *token, char *value, void *setting, FILE *f);
 void cacheex_valuetab_fn(const char *token, char *value, void *setting, FILE *f);
 void cacheex_hitvaluetab_fn(const char *token, char *value, void *setting, FILE *f);
+#ifdef CS_CACHEEX_AIO
+void cacheex_ftab_fn(const char *token, char *value, void *setting, FILE *f);
+void cacheex_caidvaluetab_fn(const char *token, char *value, void *setting, FILE *f);
+#endif
 void class_fn(const char *token, char *value, void *setting, FILE *f);
 void group_fn(const char *token, char *value, void *setting, FILE *f);
 void services_fn(const char *token, char *value, void *setting, FILE *f);
@@ -69,6 +75,7 @@ enum ftab_fn
 };
 
 void ftab_fn(const char *token, char *value, void *setting, long ftab_type, FILE *f);
+extern LLIST *cccamcfg_reader_list;
 void * read_cccamcfg(int32_t mode);
 
 #endif

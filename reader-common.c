@@ -31,10 +31,21 @@ int32_t check_sct_len(const uint8_t *data, int32_t off)
 	return len;
 }
 
-static void reader_nullcard(struct s_reader *reader)
+static void reader_cardsystem_done(struct s_reader *reader)
 {
+	const struct s_cardsystem *csystem = reader->csystem;
 	reader->csystem_active = false;
 	reader->csystem = NULL;
+	if(csystem && csystem->card_done)
+	{
+		csystem->card_done(reader);
+	}
+	NULLFREE(reader->csystem_data);
+}
+
+static void reader_nullcard(struct s_reader *reader)
+{
+	reader_cardsystem_done(reader);
 	memset(reader->hexserial, 0, sizeof(reader->hexserial));
 	memset(reader->prid, 0xFF, sizeof(reader->prid));
 	memset(reader->sa, 0, sizeof(reader->sa));
@@ -304,9 +315,6 @@ int32_t cardreader_do_checkhealth(struct s_reader *reader)
 		{
 			rdr_log(reader, "card ejected");
 			reader_nullcard(reader);
-			if(reader->csystem && reader->csystem->card_done)
-				reader->csystem->card_done(reader);
-			NULLFREE(reader->csystem_data);
 
 			if(cl)
 			{
@@ -479,6 +487,7 @@ bool cardreader_init(struct s_reader *reader)
 
 void cardreader_close(struct s_reader *reader)
 {
+	reader_cardsystem_done(reader);
 	ICC_Async_Close(reader);
 }
 
@@ -598,9 +607,6 @@ void cardreader_process_ecm(struct s_reader *reader, struct s_client *cl, ECM_RE
 		ea.rcEx = E2_WRONG_CHKSUM; // flag it as wrong checksum
 		memcpy(ea.msglog, "Invalid ecm type for card", 25);
 	}
-#ifdef CS_CACHEEX_AIO
-	er->localgenerated = 1;
-#endif
 	write_ecm_answer(reader, er, ea.rc, ea.rcEx, ea.cw, ea.msglog, ea.tier, &ea.cw_ex);
 
 	cl->lastecm = time((time_t *)0);

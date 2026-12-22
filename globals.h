@@ -372,7 +372,7 @@
 #define WIKI_URL				"https://git.streamboard.info/common/oscam/-/wikis"
 #define BOARD_URL				"https://github.com/Schimmelreiter-E2/oscam-smod/issues"
 #ifndef CS_VERSION
-#define CS_VERSION				"2.26.11-11991"
+#define CS_VERSION				"2.26.12-12082"
 #endif
 #ifndef CS_GIT_COMMIT
 #define CS_GIT_COMMIT			"a2b4c6d8"
@@ -383,7 +383,7 @@
 #ifdef CS_CACHEEX
 #ifdef CS_CACHEEX_AIO
 #define CS_AIO_VERSION			CS_VERSION
-#define CS_AIO_VERSION_LEN		(sizeof(CS_AIO_VERSION))
+#define CS_AIO_VERSION_LEN		32
 #endif
 #endif
 #ifndef CS_SMOD_VERSION
@@ -717,6 +717,7 @@ typedef struct cs_mutexlock
 	const char		*name;
 	int8_t			flag;
 	int16_t			writelock, readlock;
+	int16_t			writewait, readwait;
 } CS_MUTEX_LOCK;
 
 #include "oscam-llist.h"
@@ -1169,6 +1170,9 @@ struct s_ecm_answer
 	struct s_ecm_answer *pending;
 	struct s_ecm_answer *pending_next;
 	bool is_pending;
+#ifdef CS_CACHEEX_AIO
+	uint8_t			localgenerated;
+#endif
 };
 
 struct s_acasc_shm
@@ -1551,7 +1555,7 @@ typedef struct ce_csp_t
 	FTAB			lg_only_in_tab;
 	uint8_t			lg_only_in_aio_only;
 	uint8_t			lg_only_remote_settings;
-	int32_t			feature_bitfield;
+	uint32_t		feature_bitfield;
 	CAIDVALUETAB	cacheex_nopushafter_tab;
 	char			aio_version[CS_AIO_VERSION_LEN];
 #endif
@@ -1593,6 +1597,10 @@ struct s_reader										// contains device info, reader info and card info
 	int8_t			autype;							// smod family CAK7: EMM type handling for network readers
 	struct timeb	emm_last;							// time of last successfully written emm
 	struct s_client	*client;						// pointer to 'r'client this reader is running in
+	struct s_client	*cleanup_client;				// client owning reader teardown until free_client() completes
+	uint64_t		cleanup_id;						// unique monotonic reader instance id for deferred/async restarts
+	bool			cleanup_retiring;				// reader is being deleted or reloaded; block new client starts
+	bool			cleanup_restart_on_done;		// restart reader once delayed cleanup completes (reload rollback)
 	LLIST			*ll_entitlements;				// entitlements
 	int8_t			enable;
 	int8_t			active;
@@ -1961,8 +1969,10 @@ struct s_reader										// contains device info, reader info and card info
 	int32_t			maxparallel;						// max parallel active services, 0 = unlimited (default)
 	float			parallelfactor;						// zapping tolerance multiplier (default: 2.0)
 	int32_t			paralleltimeout;					// timeout buffer in ms after expected ECM (default: 1000)
-	struct s_parallel_slot	*parallel_slots;			// regular service tracking (size: maxparallel)
-	struct s_parallel_slot	*parallel_slots_prov;		// pending service tracking (size: maxparallel * parallelfactor, rounded)
+	struct s_parallel_slot	*parallel_slots;			// regular service tracking (size: parallel_slots_size)
+	struct s_parallel_slot	*parallel_slots_prov;		// pending service tracking (size: parallel_slots_prov_size)
+	int32_t			parallel_slots_size;				// allocated entries in parallel_slots
+	int32_t			parallel_slots_prov_size;			// allocated entries in parallel_slots_prov
 	LLIST			*blocked_services;					// list of s_blocked_client for dropped services
 	CS_MUTEX_LOCK	parallel_lock;						// lock for parallel_slots access
 	int8_t			parallel_full;						// flag: 1 if reader is at capacity limit
@@ -2607,7 +2617,7 @@ struct s_config
 #ifdef CS_CACHEEX_AIO
 	CAIDVALUETAB	cacheex_nopushafter_tab;
 	uint8_t			waittime_block_start;
-	uint16_t		waittime_block_time;
+	int32_t			waittime_block_time;
 #endif
 	CECSP			csp;							// CSP Settings
 	uint8_t			cacheex_enable_stats;			// enable stats
