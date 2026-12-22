@@ -10,9 +10,31 @@ and
 
 Branches
 --------
-- `master` (default): Nagra CAK7 (Merlin) code exactly as in oscam trunk
-- `oscam-smod-family-cak7`: Nagra CAK7 (Merlin) code from the family forum patch (`patches-ahead/0006-CAK7.patch`)
+- `master` (default): Nagra CAK7 (Merlin) code exactly as in oscam trunk. This is the maintained branch.
+- `oscam-smod-family-cak7`: like `master`, but with the Nagra CAK7 (Merlin) core frozen at the family forum patch as of December 2022 (`patches-ahead/0006-CAK7.patch`). Fallback only, see below.
 - `r11720-emu798`: old state of `master` (trunk r11720, emu 798), no longer updated
+
+The family CAK7 branch
+----------------------
+oscam-smod used the CAK7 patch from the family forum before trunk supported CAK7 at all, and kept it
+because it ran more reliably than the implementation trunk had at that time. In March 2024 trunk replaced
+its own implementation with a later version of the same code (oscam commit 99e398718 "added cak7 patch")
+and has developed it further since. `master` contains that code.
+
+`oscam-smod-family-cak7` keeps `reader-nagracak7.c` and `reader-nagra-common.c` as they were in
+oscam-smod at the end of 2022. Apart from a few lines of glue, everything else follows trunk exactly
+as in `master`. The frozen core does not receive the CAK7 fixes and features trunk has added since,
+for example
+
+- fixes trunk made for individual cards (for example HD05, Tivusat and Vodafone D08)
+- EMM filters on Seca/Nagra cards and the automatic entitlement refresh
+- the reader options `headermode` and `cwekey8` to `cwekey16`, which are accepted but have no effect here
+- selection of the CWPK by the index the card reports (this branch always uses `cwekey0`)
+
+The reader option `autype` only exists in this branch.
+
+Please use `master`. If a CAK7 card works with `oscam-smod-family-cak7` but not with `master`, please
+open an issue. The branch will be removed once nobody needs it any more.
 
 Updating from trunk
 -------------------
