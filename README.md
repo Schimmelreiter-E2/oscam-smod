@@ -10,8 +10,8 @@ and
 
 Branches
 --------
-- `master` (default): Nagra CAK7 (Merlin) code exactly as in oscam trunk. This is the maintained branch.
-- `oscam-smod-family-cak7`: like `master`, but with the Nagra CAK7 (Merlin) core frozen at the family forum patch as of December 2022 (`patches-ahead/0006-CAK7.patch`). Fallback only, see below.
+- `master` (default): Nagra CAK7 (Merlin) code exactly as in oscam trunk. This is the recommended branch.
+- `oscam-smod-family-cak7`: like `master`, but with the Nagra CAK7 (Merlin) core frozen at the family forum patch as of December 2022 (`patches-ahead/0006-CAK7.patch`). Kept in sync with trunk in the same way, see below.
 - `r11720-emu798`: old state of `master` (trunk r11720, emu 798), no longer updated
 
 The family CAK7 branch
@@ -33,8 +33,8 @@ for example
 
 The reader option `autype` only exists in this branch.
 
-Please use `master`. If a CAK7 card works with `oscam-smod-family-cak7` but not with `master`, please
-open an issue. The branch will be removed once nobody needs it any more.
+`master` is the recommended branch. `oscam-smod-family-cak7` is kept in sync with trunk for the time
+being. If a CAK7 card works with it but not with `master`, please open an issue.
 
 Updating from trunk
 -------------------
