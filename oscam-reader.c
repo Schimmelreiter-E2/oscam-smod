@@ -752,14 +752,26 @@ void casc_check_dcw(struct s_reader *reader, int32_t idx, int32_t rc, uint8_t *c
 	cl->pending = pending;
 }
 
+// seconds after which a reader that had to move on to another address of its server starts
+// with the first (preferred) address again when it builds up a new connection
+#ifndef ADDR_RETRY_FIRST
+#define ADDR_RETRY_FIRST 300
+#endif
+
+enum { ADDR_KEEP, ADDR_NEXT, ADDR_FIRST };
+
 /*
- * Resolves the address of the server of a reader. A server name can have several addresses:
- * the one in use is kept as long as the name still resolves to it, otherwise the first one
- * is taken (IPv6 before IPv4). With next set, the address following the one in use is taken
- * (round robin). Returns the position (1 = first) of the address or 0 if there is none.
+ * Resolves the address of the server of a reader. A server name can have several addresses
+ * (IPv6 before IPv4):
+ *   ADDR_KEEP  the one in use is kept as long as the name still resolves to it, otherwise
+ *              the first one is taken
+ *   ADDR_NEXT  the address following the one in use is taken (round robin)
+ *   ADDR_FIRST the first one is taken
+ * Returns the position (1 = first) of the address or 0 if there is none.
  */
-static int32_t host_resolve(struct s_reader *rdr, bool next)
+static int32_t host_resolve(struct s_reader *rdr, int32_t mode)
 {
+	static const char *const txt[] = { "resolved", "next address", "first address" };
 	struct s_client *cl = rdr->client;
 
 	if(!cl) { return 0; }
@@ -768,7 +780,10 @@ static int32_t host_resolve(struct s_reader *rdr, bool next)
 	IP_ASSIGN(last_ip, cl->ip);
 	in_port_t port = SIN_GET_PORT(cl->udp_sa);
 
-	int32_t pos = cs_resolve_rr(rdr->device, &cl->ip, next, rdr->ipv4force, &cl->ip, &cl->udp_sa, &cl->udp_sa_len);
+	if(mode == ADDR_NEXT)
+		{ rdr->addr_failed = time(NULL); }
+
+	int32_t pos = cs_resolve_rr(rdr->device, (mode == ADDR_FIRST) ? NULL : &cl->ip, mode == ADDR_NEXT, rdr->ipv4force, &cl->ip, &cl->udp_sa, &cl->udp_sa_len);
 #ifndef IPV6SUPPORT
 	if(!pos)
 		{ set_null_ip(&cl->ip); }
@@ -778,7 +793,7 @@ static int32_t host_resolve(struct s_reader *rdr, bool next)
 
 	if(!IP_EQUAL(cl->ip, last_ip))
 	{
-		cs_log("%s: %s ip=%s", rdr->device, next ? "next address" : "resolved", cs_inet_ntoa(cl->ip));
+		cs_log("%s: %s ip=%s", rdr->device, txt[mode], cs_inet_ntoa(cl->ip));
 	}
 
 	if(!IP_ISSET(cl->ip)) { return 0; }
@@ -788,13 +803,13 @@ static int32_t host_resolve(struct s_reader *rdr, bool next)
 
 int32_t hostResolve(struct s_reader *rdr)
 {
-	return host_resolve(rdr, false);
+	return host_resolve(rdr, ADDR_KEEP);
 }
 
 // The address in use does not work: move on to the next address of the server
 int32_t hostResolveNext(struct s_reader *rdr)
 {
-	return host_resolve(rdr, true);
+	return host_resolve(rdr, ADDR_NEXT);
 }
 
 void clear_block_delay(struct s_reader *rdr)
@@ -867,7 +882,17 @@ static int32_t tcp_connection_open(struct s_reader *rdr)
 
 	IN_ADDR_T last_ip;
 	IP_ASSIGN(last_ip, client->ip);
-	if(!hostResolve(rdr))
+
+	// A new connection normally sticks to the address that worked last. Some time after an
+	// address has failed, the first (preferred) address of the server gets a new chance.
+	int32_t mode = ADDR_KEEP;
+	if(rdr->addr_failed && llabs(time(NULL) - rdr->addr_failed) >= ADDR_RETRY_FIRST)
+	{
+		rdr->addr_failed = 0;
+		mode = ADDR_FIRST;
+	}
+
+	if(!host_resolve(rdr, mode))
 	{
 		block_connect(rdr);
 		return -1;
