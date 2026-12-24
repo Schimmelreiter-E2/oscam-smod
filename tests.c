@@ -28,6 +28,8 @@
 
 #include "oscam-array.h"
 #include "oscam-cache.h"
+#include "oscam-chk.h"
+#include "oscam-config.h"
 #include "oscam-lock.h"
 #include "oscam-reader.h"
 #include "oscam-string.h"
@@ -221,6 +223,9 @@ DEFINE_TEST_ADAPTERS(tuntab,            TUNTAB,            ttnum)
 DEFINE_TEST_ADAPTERS(ftab,              FTAB,              nfilts)
 DEFINE_TEST_ADAPTERS(caidvaluetab,      CAIDVALUETAB,      cvnum)
 DEFINE_TEST_ADAPTERS(caidtab,           CAIDTAB,           ctnum)
+
+static void chk_ftab_caid_adapter(char *value, void *data)   { chk_ftab_ex(value, (FTAB *)data, CHK_FTAB_ALLOW_CAID); }
+static void chk_ftab_dcheck_adapter(char *value, void *data) { chk_ftab_ex(value, (FTAB *)data, CHK_FTAB_ALLOW_CAID | CHK_FTAB_COMMA_CAIDS); }
 
 #undef DEFINE_TEST_ADAPTERS
 
@@ -437,10 +442,62 @@ static int run_config_parser_tests(void)
 			{ .in = ":.,",                 .out = "" },
 			{ .in = ":;.,",                .out = "" },
 			{ .in = ".:;,",                .out = "" },
+			{ .in = "0500",                .out = "" },
+			{ .in = "0500:023800;0100",    .out = "0500:023800" },
 			{ .in = NULL },
 		},
 	};
 	failures += run_parser_test(&ftab_test);
+
+	struct test_type ftab_caid_test =
+	{
+		.desc        = "ftab_caid",
+		.data        = &ftab,
+		.data_c      = &ftab_c,
+		.data_sz     = sizeof(ftab),
+		.chk_fn      = &chk_ftab_caid_adapter,
+		.mk_t_fn     = &mk_t_ftab_adapter,
+		.clear_fn    = &clear_ftab_adapter,
+		.clone_fn    = &clone_ftab_adapter,
+		.has_data_fn = &has_data_ftab_adapter,
+		.test_vec    = (const struct test_vec[])
+		{
+			{ .in = "0500" },
+			{ .in = "0500;0100" },
+			{ .in = "09",                          .out = "0009" },
+			{ .in = "1234:234567;89;10:345678",    .out = "1234:234567;0089;0010:345678" },
+			{ .in = "0500:023800;0100" },
+			{ .in = "0500:",                       .out = "" },
+			{ .in = "0500:zz",                     .out = "" },
+			{ .in = "0500:,,",                     .out = "" },
+			{ .in = "10500",                       .out = "" },
+			{ .in = "0500,0100",                   .out = "" },
+			{ .in = NULL },
+		},
+	};
+	failures += run_parser_test(&ftab_caid_test);
+
+	struct test_type ftab_dcheck_test =
+	{
+		.desc        = "ftab_double_check",
+		.data        = &ftab,
+		.data_c      = &ftab_c,
+		.data_sz     = sizeof(ftab),
+		.chk_fn      = &chk_ftab_dcheck_adapter,
+		.mk_t_fn     = &mk_t_ftab_adapter,
+		.clear_fn    = &clear_ftab_adapter,
+		.clone_fn    = &clone_ftab_adapter,
+		.has_data_fn = &has_data_ftab_adapter,
+		.test_vec    = (const struct test_vec[])
+		{
+			{ .in = "0100,0500",                   .out = "0100;0500" },
+			{ .in = "0500:023800;0100,09",         .out = "0500:023800;0100;0009" },
+			{ .in = "0100;0500" },
+			{ .in = "0500:;0500:zz;0500:,,;10500", .out = "" },
+			{ .in = NULL },
+		},
+	};
+	failures += run_parser_test(&ftab_dcheck_test);
 
 	CAIDVALUETAB caidvaluetab, caidvaluetab_c;
 	struct test_type caidvaluetab_test =
@@ -523,6 +580,78 @@ static int run_config_parser_tests(void)
 	};
 	failures += run_parser_test(&caidtab_test);
 
+	/* End-to-end config callback, serialization/re-parse, and runtime matching */
+	{
+		struct s_reader rdr;
+		ECM_REQUEST er;
+		char tok_fb[] = "fallback_percaid", tok_id[] = "ident", sec[] = "global";
+		char val_fb[] = "0500:023800;0100;09", val_dc[] = "0100,09", val_plain1[] = "0500", val_plain2[] = "0500";
+		char *ser, *rep;
+
+		memset(&rdr, 0, sizeof(rdr));
+		memset(&er, 0, sizeof(er));
+
+		chk_reader(tok_fb, val_fb, &rdr);
+		ser = mk_t_ftab(&rdr.fallback_percaid);
+		if(strcmp(ser, "0500:023800;0100;0009") != 0)
+		{
+			test_failf("fallback_percaid serialized as \"%s\"", ser);
+			failures++;
+		}
+		rep = cs_strdup(ser);
+		free_mk_t(ser);
+		chk_reader(tok_fb, rep, &rdr);
+		free(rep);
+
+		er.caid = 0x0500; er.prid = 0x023800;
+		if(!chk_is_fixed_fallback(&rdr, &er)) { test_failf("fallback_percaid missed 0500:023800"); failures++; }
+		er.caid = 0x0500; er.prid = 0x030B00;
+		if(chk_is_fixed_fallback(&rdr, &er))  { test_failf("fallback_percaid broadened 0500:023800"); failures++; }
+		er.caid = 0x0100; er.prid = 0x000068;
+		if(!chk_is_fixed_fallback(&rdr, &er)) { test_failf("fallback_percaid missed CAID-only 0100"); failures++; }
+		er.caid = 0x098C; er.prid = 0x000000;
+		if(!chk_is_fixed_fallback(&rdr, &er)) { test_failf("fallback_percaid missed wildcard 09"); failures++; }
+		er.caid = 0x1830; er.prid = 0x000000;
+		if(chk_is_fixed_fallback(&rdr, &er))  { test_failf("fallback_percaid matched unrelated 1830"); failures++; }
+
+		chk_reader(tok_id, val_plain1, &rdr);
+		if(rdr.ftab.nfilts != 0)
+		{
+			test_failf("strict reader ident unexpectedly accepted plain CAID");
+			failures++;
+		}
+		ftab_clear(&rdr.fallback_percaid);
+		ftab_clear(&rdr.ftab);
+
+		config_set(sec, "double_check_caid", val_dc);
+		ser = mk_t_ftab(&cfg.double_check_caid);
+		if(strcmp(ser, "0100;0009") != 0)
+		{
+			test_failf("double_check_caid serialized as \"%s\"", ser);
+			failures++;
+		}
+		rep = cs_strdup(ser);
+		free_mk_t(ser);
+		config_set(sec, "double_check_caid", rep);
+		free(rep);
+
+		er.caid = 0x0100; er.prid = 0x000068;
+		if(!is_double_check_caid(&er, &cfg.double_check_caid)) { test_failf("is_double_check_caid missed 0100"); failures++; }
+		er.caid = 0x098C; er.prid = 0x000000;
+		if(!is_double_check_caid(&er, &cfg.double_check_caid)) { test_failf("is_double_check_caid missed wildcard 09"); failures++; }
+		er.caid = 0x1830; er.prid = 0x000000;
+		if(is_double_check_caid(&er, &cfg.double_check_caid))  { test_failf("is_double_check_caid matched unrelated 1830"); failures++; }
+
+		config_set(sec, "disablecrccws_only_for", val_plain2);
+		if(cfg.disablecrccws_only_for.nfilts != 0)
+		{
+			test_failf("strict disablecrccws_only_for unexpectedly accepted plain CAID");
+			failures++;
+		}
+		ftab_clear(&cfg.double_check_caid);
+		ftab_clear(&cfg.disablecrccws_only_for);
+	}
+
 	return failures;
 }
 
@@ -576,6 +705,133 @@ static int run_b2i_tests(void)
 	if(b2i(3, hi) != 0x93ABCDU)      { test_failf("b2i(3, hi) mismatch"); failures++; }
 	if(b2i(4, hi) != 0x93ABCDEFU)    { test_failf("b2i(4, hi) mismatch"); failures++; }
 	if(b2i(4, ff) != 0xFFFFFFFFU)    { test_failf("b2i(4, ff) mismatch"); failures++; }
+
+	return failures;
+}
+
+static int run_hexdump_tests(void)
+{
+	static const uint8_t data[] = { 0x00, 0x0A, 0xA0, 0xEF };
+	static const struct {
+		int32_t m, n, len;
+		const char *expected;
+	} cases[] = {
+		{ 0, 4,  9, "000AA0EF" },     /* unspaced, exact fit, uppercase + leading zeros */
+		{ 0, 4,  8, "000AA0" },       /* unspaced, truncated */
+		{ 0, 4,  3, "" },             /* unspaced, conservative truncation to empty */
+		{ 0, 4,  1, "" },             /* unspaced, 1-byte buffer */
+		{ 0, 0,  8, "" },             /* unspaced, empty input */
+		{ 1, 4, 13, "00 0A A0 EF " }, /* spaced with trailing space, exact fit */
+		{ 2, 2,  7, "00 0A " },       /* non-1 truthy m, exact fit */
+		{ 1, 4, 12, "00 0A A0 " },    /* spaced, truncated */
+		{ 1, 4,  5, "" },             /* spaced, conservative truncation to empty */
+		{ 1, 0,  1, "" },             /* spaced, empty input */
+	};
+	int failures = 0;
+	char out[32], expect[32];
+	size_t i;
+
+	for(i = 0; i < ARRAY_SIZE(cases); i++)
+	{
+		size_t exp_len = strlen(cases[i].expected);
+		memset(out, 0x55, sizeof(out));
+		memset(expect, 0x55, sizeof(expect));
+		memcpy(expect, cases[i].expected, exp_len + 1);
+		if(cs_hexdump(cases[i].m, data, cases[i].n, out, cases[i].len) != out ||
+		   memcmp(out, expect, sizeof(out)) != 0)
+		{
+			test_failf("cs_hexdump(m=%d, n=%d, len=%d) mismatch (expected \"%s\")",
+				(int)cases[i].m, (int)cases[i].n, (int)cases[i].len, cases[i].expected);
+			failures++;
+		}
+	}
+
+	if(cs_hexdump(0, NULL, 4, out, sizeof(out)) != NULL ||
+	   cs_hexdump(0, data, 4, NULL, sizeof(out)) != NULL)
+	{
+		test_failf("cs_hexdump() must return NULL for NULL buf or target");
+		failures++;
+	}
+
+	{
+		char dst[1] = "";
+		char src[] = "";
+		if(!cs_strncat(dst, src, sizeof(dst)) || dst[0] != '\0')
+		{
+			test_failf("cs_strncat(\"\", \"\", 1) must succeed and preserve NUL terminator");
+			failures++;
+		}
+	}
+
+	return failures;
+}
+
+static int run_b64decode_tests(void)
+{
+	static const struct {
+		const char *in;
+		const char *expected;
+	} cases[] = {
+		{ "YQ==",                 "a" },               /* == padding */
+		{ "YWI=",                 "ab" },              /* = padding */
+		{ "YWJjLmV4YW1wbGUub3Jn", "abc.example.org" }, /* unpadded multiple of 4 */
+	};
+	int failures = 0;
+	size_t i;
+
+	for(i = 0; i < ARRAY_SIZE(cases); i++)
+	{
+		char buf[32];
+		int32_t len;
+
+		snprintf(buf, sizeof(buf), "%s", cases[i].in);
+		len = b64decode((uint8_t *)buf);
+		if(len != (int32_t)strlen(cases[i].expected) || strcmp(buf, cases[i].expected) != 0)
+		{
+			test_failf("b64decode(\"%s\"): got len=%d \"%s\", expected len=%zu \"%s\"",
+				cases[i].in, (int)len, buf, strlen(cases[i].expected), cases[i].expected);
+			failures++;
+		}
+	}
+
+	if(b64decode(NULL) != 0)
+	{
+		test_failf("b64decode(NULL) must return 0");
+		failures++;
+	}
+
+	return failures;
+}
+
+static int run_trim_tests(void)
+{
+	static const struct {
+		const char *in;
+		const char *expected;
+	} cases[] = {
+		{ "\tnice = 5\n",  "nice = 5" },
+		{ "\t [reader]",   "[reader]" },
+		{ "\r\nabc\r\n",   "abc" },
+		{ "\nabc",         "abc" },
+		{ "\t a b\tc \t",  "a b\tc" },
+	};
+	int failures = 0;
+	size_t i;
+
+	for(i = 0; i < ARRAY_SIZE(cases); i++)
+	{
+		char buf[32];
+		char *res;
+
+		snprintf(buf, sizeof(buf), "%s", cases[i].in);
+		res = trim(buf);
+		if(res != buf || strcmp(res, cases[i].expected) != 0)
+		{
+			test_failf("trim() case %zu: got \"%s\", expected \"%s\"",
+				i, res, cases[i].expected);
+			failures++;
+		}
+	}
 
 	return failures;
 }
@@ -3109,6 +3365,9 @@ int run_all_tests(void)
 	failures += run_suite("config: parsers & formatters",  run_config_parser_tests);
 	failures += run_suite("config: mk_t formatting/leaks", run_mk_t_tests);
 	failures += run_suite("core: b2i conversion",          run_b2i_tests);
+	failures += run_suite("core: cs_hexdump & cs_strncat", run_hexdump_tests);
+	failures += run_suite("core: b64decode termination",   run_b64decode_tests);
+	failures += run_suite("core: trim leading whitespace", run_trim_tests);
 	failures += run_suite("core: CSPRNG get_random_bytes", run_random_bytes_tests);
 #ifdef CW_CYCLE_CHECK
 	failures += run_suite("core: CW cycle check",          run_cwcycle_tests);
