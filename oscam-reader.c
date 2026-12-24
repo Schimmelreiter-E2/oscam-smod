@@ -766,6 +766,7 @@ static int32_t host_resolve(struct s_reader *rdr, bool next)
 
 	IN_ADDR_T last_ip;
 	IP_ASSIGN(last_ip, cl->ip);
+	in_port_t port = SIN_GET_PORT(cl->udp_sa);
 
 	int32_t pos = cs_resolve_rr(rdr->device, &cl->ip, next, rdr->ipv4force, &cl->ip, &cl->udp_sa, &cl->udp_sa_len);
 #ifndef IPV6SUPPORT
@@ -773,6 +774,7 @@ static int32_t host_resolve(struct s_reader *rdr, bool next)
 		{ set_null_ip(&cl->ip); }
 #endif
 	IP_ASSIGN(SIN_GET_ADDR(cl->udp_sa), cl->ip);
+	SIN_GET_PORT(cl->udp_sa) = port; // resolving must not reset the port of a reader that is in use
 
 	if(!IP_EQUAL(cl->ip, last_ip))
 	{
