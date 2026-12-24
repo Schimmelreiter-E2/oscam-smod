@@ -13,13 +13,16 @@
 # cardlist.c is compiled with the compiler output hidden, because compiler
 # messages quote source lines.
 
-set -euo pipefail
+set -Eeuo pipefail
 
 die()
 {
 	echo "error: $*" >&2
 	exit 1
 }
+
+# No silent end: say where it stopped (the line only, commands can contain secrets)
+trap 'echo "error: stopped in line $LINENO of ${BASH_SOURCE[0]##*/}" >&2' ERR
 
 cygwin=0
 case "$(uname -s)" in
@@ -42,6 +45,9 @@ esac
 cardlist_patch=${CARDLIST_PATCH:-}
 package_password=${PACKAGE_PASSWORD:-}
 unset CARDLIST_PATCH PACKAGE_PASSWORD
+# as typed, without a line end the form may have added
+package_password=${package_password%$'\n'}
+package_password=${package_password%$'\r'}
 
 make_args=(USE_SSL=1 USE_LIBUSB=1 USE_PCSC=1)
 
@@ -88,13 +94,17 @@ find_bin()
 		case "$f" in
 			*.debug | *.debug.exe) ;;
 			*)
-				[ -f "$f" ] && echo "$f" && return
+				if [ -f "$f" ]; then
+					echo "$f"
+					return 0
+				fi
 				;;
 		esac
 	done
 	return 0
 }
 
+echo "Packing"
 oscam_bin=$(find_bin oscam)
 [ -n "$oscam_bin" ] || die "no oscam binary in Distribution/"
 smargo_bin=$(find_bin list_smargo)
@@ -109,10 +119,17 @@ cp "$oscam_bin" "$stage/oscam.exe"
 
 if [ "$cygwin" = 1 ]; then
 	# The Cygwin DLLs the binaries are linked to
-	ldd "$stage"/*.exe | awk '$3 ~ /^\/usr\/bin\/.*\.dll$/ { print $3 }' | sort -u | while read -r dll; do
+	dlls=$(ldd "$stage"/*.exe | awk '$3 ~ /^\/usr\/bin\/.*\.dll$/ { print $3 }' | sort -u) \
+		|| die "can't find out which DLLs the binaries need"
+	[ -n "$dlls" ] || die "the binaries need no Cygwin DLL at all, that can't be right"
+	for dll in $dlls; do
 		cp "$dll" "$stage/"
 	done
 fi
+
+# also a test: the binary starts with the DLLs packed next to it
+"$stage/oscam.exe" -V > "$stage/version.txt" 2>&1 \
+	|| die "the packed oscam.exe doesn't start (exit code $?): $(head -n 3 "$stage/version.txt" | tr '\n' ' ')"
 
 {
 	echo "$name"
@@ -128,26 +145,34 @@ fi
 		echo
 		echo "Cygwin DLLs:"
 		for dll in "$stage"/*.dll; do
-			printf '  %-22s %s\n' "$(basename "$dll")" "$(cygcheck -f "/usr/bin/$(basename "$dll")" 2> /dev/null | head -n 1)"
+			printf '  %-22s %s\n' "$(basename "$dll")" "$(cygcheck -f "/usr/bin/$(basename "$dll")" 2> /dev/null | head -n 1 || true)"
 		done
 	fi
 	echo
-	# also a test: the binary starts with the DLLs packed next to it
-	"$stage/oscam.exe" -V
+	cat "$stage/version.txt"
 } > "$stage/BUILD.txt"
+rm -f "$stage/version.txt"
+cat "$stage/BUILD.txt"
 
 mkdir -p upload
 archive=upload/$name.7z
 rm -f "$archive"
+pack_log=$(mktemp)
+pack()
+{
+	(cd "$stage" && 7z a -t7z "$@" "$OLDPWD/$archive" ./*) > "$pack_log" 2>&1 && return 0
+	cat "$pack_log" >&2
+	die "7z failed"
+}
 if [ "$private" = 1 ]; then
-	(cd "$stage" && 7z a -t7z -mhe=on -p"$package_password" "$OLDPWD/$archive" ./* > /dev/null)
-	7z t -p"$package_password" "$archive" > /dev/null || die "the archive can't be read back"
+	pack -mhe=on -p"$package_password"
+	7z t -p"$package_password" "$archive" > /dev/null 2>&1 || die "the archive can't be read back"
 	echo "Packed and encrypted: $archive"
 else
-	(cd "$stage" && 7z a -t7z "$OLDPWD/$archive" ./* > /dev/null)
+	pack
 	echo "Packed: $archive"
 fi
-rm -rf "$stage"
+rm -rf "$stage" "$pack_log"
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
 	output=$GITHUB_OUTPUT
