@@ -114,6 +114,15 @@ name=$(basename "$oscam_bin")
 name=${name//.exe/}
 
 stage=$(mktemp -d)
+
+# Does the binary start at all? Here it still uses the DLLs of this Cygwin installation.
+"$oscam_bin" -V > "$stage/version.txt" 2>&1 || {
+	code=$?
+	cat "$stage/version.txt" >&2
+	[ "$cygwin" = 0 ] || cygcheck "$oscam_bin" >&2 || true
+	die "the built oscam doesn't start (exit code $code)"
+}
+
 cp "$oscam_bin" "$stage/oscam.exe"
 [ -z "$smargo_bin" ] || cp "$smargo_bin" "$stage/list_smargo.exe"
 
@@ -125,11 +134,19 @@ if [ "$cygwin" = 1 ]; then
 	for dll in $dlls; do
 		cp "$dll" "$stage/"
 	done
-fi
 
-# also a test: the binary starts with the DLLs packed next to it
-"$stage/oscam.exe" -V > "$stage/version.txt" 2>&1 \
-	|| die "the packed oscam.exe doesn't start (exit code $?): $(head -n 3 "$stage/version.txt" | tr '\n' ' ')"
+	# The real test of the package: started by Windows itself, with nothing of Cygwin in the
+	# PATH, oscam.exe has to find all it needs next to itself. (Started from this shell it
+	# would be a child of another copy of cygwin1.dll, which doesn't work.)
+	(cd "$stage" && PATH=$(cygpath "$SYSTEMROOT")/system32 cmd /c 'oscam.exe -V') > "$stage/started.txt" 2>&1 || {
+		code=$?
+		cat "$stage/started.txt" >&2
+		ls -l "$stage" >&2
+		cygcheck "$stage/oscam.exe" >&2 || true
+		die "the packed oscam.exe doesn't start on its own (exit code $code)"
+	}
+	rm -f "$stage/started.txt"
+fi
 
 {
 	echo "$name"
