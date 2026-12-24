@@ -45,6 +45,11 @@ unset CARDLIST_PATCH PACKAGE_PASSWORD
 
 make_args=(USE_SSL=1 USE_LIBUSB=1 USE_PCSC=1)
 
+# The runner images have the Android NDK installed and say so in the environment. The Makefile
+# takes these variables for an Android build and then doesn't link the built-in SoftCam.Key,
+# which the code still expects: undefined references to _binary_SoftCam_Key_start.
+unset ANDROID_NDK ANDROID_STANDALONE_TOOLCHAIN
+
 private=0
 if [ -n "$cardlist_patch" ]; then
 	[ -n "$package_password" ] || die "CARDLIST_PATCH is set, but PACKAGE_PASSWORD is not: not building a package with the card list in it"
