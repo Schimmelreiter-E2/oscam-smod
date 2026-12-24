@@ -934,6 +934,23 @@ void set_so_reuseport(int fd) {
 #endif
 }
 
+/*
+ * Lets an IPv6 socket handle IPv4 as well, as v4-mapped addresses, which is what oscam uses
+ * for IPv4 when it is built with IPv6 support. That is the default on Linux, but not on
+ * Windows or the BSDs: there a socket that doesn't ask for it only speaks IPv6.
+ * Returns 0 on success (or if there is nothing to do) and -1 on error, with errno set.
+ */
+int32_t set_socket_dualstack(int32_t fd)
+{
+#if defined(IPV6SUPPORT) && defined(IPV6_V6ONLY)
+	int32_t val = 0;
+	return setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, (void *)&val, sizeof(val));
+#else
+	(void)fd;
+	return 0;
+#endif
+}
+
 int32_t bind_with_wait(int32_t fd, const struct sockaddr *addr, socklen_t addrlen, const char *desc)
 {
 	int32_t remaining = (cfg.bindwait > 0) ? cfg.bindwait : 0;

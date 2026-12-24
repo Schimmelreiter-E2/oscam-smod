@@ -11441,6 +11441,10 @@ static void *http_server(void *UNUSED(d))
 
 			ia->sin6_family = AF_INET6;
 			ia->sin6_port = htons(cfg.http_port);
+
+			// listen on IPv4 too, as the ports of the protocols do
+			if(set_socket_dualstack(listen_sock) < 0)
+				{ cs_log("HTTP Server: setsockopt(IPV6_V6ONLY) failed (errno=%d %s)", errno, strerror(errno)); }
 		}
 	}
 #endif
