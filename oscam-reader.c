@@ -839,12 +839,13 @@ int32_t is_connect_blocked(struct s_reader *rdr)
 	return blocked;
 }
 
-// The address in use failed. If the server has another address, that one is tried next (right
-// away if retry is set). The connect is only blocked for a while after all of them failed.
-static int32_t connect_failed(struct s_reader *rdr, bool retry)
+// The address in use failed. If the server has another address, that one is tried next and
+// retry is returned (-2: failed quickly, -3: timed out). The connect is only blocked for a
+// while after all addresses have failed.
+static int32_t connect_failed(struct s_reader *rdr, int32_t retry)
 {
 	if(hostResolveNext(rdr) > 1)
-		{ return retry ? -2 : -1; }
+		{ return retry; }
 
 	block_connect(rdr);
 	return -1;
@@ -909,7 +910,7 @@ static int32_t tcp_connection_open(struct s_reader *rdr)
 	{
 		rdr_log(rdr, "Socket creation failed (errno=%d %s)", errno, strerror(errno));
 		client->udp_fd = 0;
-		return connect_failed(rdr, true);
+		return connect_failed(rdr, -2);
 	}
 
 	set_socket_priority(client->udp_fd, cfg.netprio);
@@ -1006,7 +1007,7 @@ static int32_t tcp_connection_open(struct s_reader *rdr)
 			rdr_log(rdr, "connect failed: %s", strerror(errno));
 			close(client->udp_fd);
 			client->udp_fd = 0;
-			return connect_failed(rdr, !timed_out); // after a timeout the next address has to wait for the next call
+			return connect_failed(rdr, timed_out ? -3 : -2);
 		}
 	}
 
@@ -1026,13 +1027,15 @@ static int32_t tcp_connection_open(struct s_reader *rdr)
 
 int32_t network_tcp_connection_open(struct s_reader *rdr)
 {
-	int32_t i, handle = -2;
+	int32_t i, timeouts = 0, handle = -2;
 
-	// -2: the address failed quickly and the server has another one, which is tried right away
-	for(i = 0; i < 16 && handle == -2; i++)
+	// If an address of the server fails and there is another one left, that one is tried right
+	// away. As every timeout blocks the reader for 3 seconds, this ends after the third one and
+	// continues with the next call.
+	for(i = 0; i < 16 && (handle == -2 || (handle == -3 && ++timeouts < 3)); i++)
 		{ handle = tcp_connection_open(rdr); }
 
-	return (handle == -2) ? -1 : handle;
+	return (handle < 0) ? -1 : handle;
 }
 
 void network_tcp_connection_close(struct s_reader *reader, char *reason)
