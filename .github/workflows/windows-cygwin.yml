@@ -28,6 +28,10 @@ jobs:
     name: Build oscam (x86_64-pc-cygwin)
     runs-on: windows-latest
     timeout-minutes: 45
+    outputs:
+      file: ${{ steps.build.outputs.file }}
+      tag: ${{ steps.build.outputs.tag }}
+      version: ${{ steps.build.outputs.version }}
     steps:
       - name: Configure git
         # LF line endings in the checkout. And when the job ends, the checkout action cleans
@@ -64,3 +68,36 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 30
+
+  # Artifacts are deleted after some weeks, so the archive also goes to a release, which stays.
+  # The Windows and the Linux build of a commit share one release. This is a job of its own,
+  # so that the build never runs with a token that can write to the repository.
+  release:
+    name: Add the archive to the release of this build
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.file }}
+          path: release
+
+      - name: Create the release or add to it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          notes=$(printf '%s\n' \
+            "Built automatically from commit $GITHUB_SHA." \
+            "" \
+            "The archives hold the binaries of the Linux build (mips32el, aarch64, cortexa15hf, x86_64) and of the Windows build (Cygwin, 64 bit, with the DLLs it needs). Each has a BUILD.txt with the details. Builds with the private card list are encrypted.")
+          # whichever of the two jobs comes first creates the release
+          gh release view "$TAG" > /dev/null 2>&1 \
+            || gh release create "$TAG" --target "$GITHUB_SHA" --title "oscam-smod $VERSION" --notes "$notes" \
+            || gh release view "$TAG" > /dev/null
+          gh release upload "$TAG" release/* --clobber

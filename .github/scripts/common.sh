@@ -114,6 +114,27 @@ pack_archive()
 	fi
 }
 
+# build_version: sets smod_version, e.g. 2.26.12-12091-802+git+13630+c0e2a2f (as in the names
+# the Makefile gives the binaries), and release_tag, the tag of the release this build goes to
+build_version()
+{
+	local rev
+	rev=$(./config.sh --oscam-revision | cut -d '+' -f 1-3) # git+<number of commits>+<commit>
+	smod_version=$(./config.sh --oscam-version)+$rev
+	release_tag=build-$(echo "$rev" | cut -d '+' -f 2)-$(echo "$rev" | cut -d '+' -f 3)
+}
+
+# set_build_outputs <archive>: what the workflow needs to upload the archive and to add it
+# to the release of this build
+set_build_outputs()
+{
+	build_version
+	set_output archive "$1"
+	set_output file "$(basename "$1")"
+	set_output version "$smod_version"
+	set_output tag "$release_tag"
+}
+
 # set_output <name> <value>: an output of the workflow step
 set_output()
 {

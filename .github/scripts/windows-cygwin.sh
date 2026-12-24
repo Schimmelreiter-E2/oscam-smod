@@ -127,4 +127,4 @@ cat "$stage/BUILD.txt"
 archive=upload/$name.7z
 pack_archive "$archive" "$stage"
 rm -rf "$stage"
-set_output archive "$archive"
+set_build_outputs "$archive"

@@ -154,9 +154,8 @@ for arch in $archs; do
 	mv "$stage/version.txt" "$details.version"
 done
 
-ver=$(./config.sh --oscam-version)
-rev=$(./config.sh --oscam-revision | cut -d '+' -f 1-3)
-name=oscam-$ver+$rev-linux
+build_version
+name=oscam-$smod_version-linux
 
 {
 	echo "$name"
@@ -179,4 +178,4 @@ cat "$stage/BUILD.txt"
 archive=upload/$name.7z
 pack_archive "$archive" "$stage"
 rm -rf "$stage"
-set_output archive "$archive"
+set_build_outputs "$archive"
