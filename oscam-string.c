@@ -134,12 +134,6 @@ bool cs_strncat(char *destination, char *source, size_t destination_size)
 		return false;
 	}
 
-	if ((dest_sz + source_sz) == 0)
-	{
-		cs_log("ERROR, booth destination and source with zero size!");
-		return false;
-	}
-
 	if ((dest_sz + source_sz) < destination_size)
 	{
 		if (dest_sz)
@@ -207,7 +201,7 @@ char *trim(char *txt)
 	int32_t l;
 	char *p1, *p2;
 
-	if(*txt == ' ')
+	if((*txt == ' ') || (*txt == '\t') || (*txt == '\n') || (*txt == '\r'))
 	{
 		for(p1 = p2 = txt; (*p1 == ' ') || (*p1 == '\t') || (*p1 == '\n') || (*p1 == '\r'); p1++)
 			{ ; }
@@ -289,12 +283,15 @@ bool streq(const char *s1, const char *s2)
 
 char *cs_hexdump(int32_t m, const uint8_t *buf, int32_t n, char *target, int32_t len)
 {
+	static const char hexdigits[] = "0123456789ABCDEF";
 	int32_t i = 0;
+	char *out = target;
+
 	if(target == NULL || buf == NULL)
 	{
 		return NULL;
 	}
-	target[0] = '\0';
+
 	m = m ? 3 : 2;
 
 	if(m * n >= len)
@@ -304,9 +301,16 @@ char *cs_hexdump(int32_t m, const uint8_t *buf, int32_t n, char *target, int32_t
 
 	while(i < n)
 	{
-		snprintf(target + (m * i), len - (m * i), "%02X%s", *buf++, m > 2 ? " " : "");
+		uint8_t byte = *buf++;
+		*out++ = hexdigits[byte >> 4];
+		*out++ = hexdigits[byte & 0x0F];
+		if(m > 2)
+		{
+			*out++ = ' ';
+		}
 		i++;
 	}
+	*out = '\0';
 	return target;
 }
 
@@ -1209,6 +1213,7 @@ int32_t b64decode(uint8_t *result)
 				break;
 		}
 	}
+	if(j > 0) { result[j] = '\0'; }
 	return j;
 }
 
