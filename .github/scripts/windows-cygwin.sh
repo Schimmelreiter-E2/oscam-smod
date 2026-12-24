@@ -177,7 +177,9 @@ rm -f "$archive"
 pack_log=$(mktemp)
 pack()
 {
-	(cd "$stage" && 7z a -t7z "$@" "$OLDPWD/$archive" ./*) > "$pack_log" 2>&1 && return 0
+	# Not from inside $stage: a Cygwin program started there loads the copy of cygwin1.dll
+	# that lies in it instead of the one of this installation, and dies without a word.
+	7z a -t7z "$@" "$archive" "$stage"/* > "$pack_log" 2>&1 && return 0
 	cat "$pack_log" >&2
 	die "7z failed"
 }
