@@ -572,7 +572,10 @@ void setTCPTimeouts(int32_t sock)
 	}
 
 #if defined(TCP_USER_TIMEOUT)
-	int timeout = 60000; // RFC 5482 user timeout in milliseconds
+	// RFC 5482 user timeout in milliseconds: a connection whose peer does not acknowledge anything
+	// for this long is closed. This is also what ends a connection after its keepalive packets stay
+	// unanswered, so it decides how fast a reader notices a dead line and can move on.
+	int timeout = 20000;
 	setsockopt(sock, SOL_TCP, TCP_USER_TIMEOUT, (char *) &timeout, sizeof(timeout));
 #endif
 }
