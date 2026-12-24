@@ -283,59 +283,95 @@ uint32_t cs_getIPfromHost(const char *hostname)
 #ifdef IPV6SUPPORT
 void cs_getIPv6fromHost(const char *hostname, struct in6_addr *addr, struct sockaddr_storage *sa, socklen_t *sa_len, uint8_t forceV4)
 {
-	uint32_t ipv4addr = 0;
-	uint8_t ipv6_found = 0;
-	struct addrinfo hints, *res = NULL;
+	cs_resolve_rr(hostname, NULL, false, forceV4, addr, sa, sa_len);
+}
+#endif
+
+static void cs_addrinfo_ip(struct addrinfo *ai, IN_ADDR_T *ip)
+{
+#ifdef IPV6SUPPORT
+	if(ai->ai_family == AF_INET)
+		{ cs_in6addr_ipv4map(ip, ((struct sockaddr_in *)(ai->ai_addr))->sin_addr.s_addr); }
+	else
+		{ IP_ASSIGN(*ip, SIN_GET_ADDR(*ai->ai_addr)); }
+#else
+	*ip = ((struct sockaddr_in *)(ai->ai_addr))->sin_addr.s_addr;
+#endif
+}
+
+/*
+ * Resolves hostname and returns one of its addresses in ip (and in sa/sa_len if given).
+ * A host name can have several addresses. They are used in the order IPv6 first, then IPv4:
+ *   cur is NULL or not (or no longer) an address of the host: the first address is returned
+ *   cur is an address of the host: this address is returned again or, if next is set,
+ *                                  the address following it (round robin)
+ * ipv4only limits the addresses to IPv4.
+ * Returns the position (1 = first) of the returned address or 0 if hostname can't be
+ * resolved. ip, sa and sa_len are left untouched in that case.
+ */
+int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, bool next, bool ipv4only, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len)
+{
+	struct addrinfo hints, *res = NULL, *ai, *list[16];
+	int32_t family, i, n = 0, pos = 0;
+	IN_ADDR_T addr;
+
 	memset(&hints, 0, sizeof(hints));
 	hints.ai_socktype = SOCK_STREAM;
-
-	if (forceV4)
-	{
-		hints.ai_family = AF_INET;
-	}
-	else
-	{
-		hints.ai_family = AF_UNSPEC;
-	}
-
 	hints.ai_protocol = IPPROTO_TCP;
+#ifdef IPV6SUPPORT
+	hints.ai_family = ipv4only ? AF_INET : AF_UNSPEC;
+#else
+	hints.ai_family = AF_INET;
+	(void)ipv4only;
+#endif
+
 	int32_t err = getaddrinfo(hostname, NULL, &hints, &res);
-	if(err != 0 || !res || !res->ai_addr)
+	if(err != 0)
+		{ res = NULL; }
+
+	for(family = AF_INET6; ; family = AF_INET) // IPv6 addresses first, then IPv4
+	{
+		for(ai = res; ai && n < (int32_t)(sizeof(list) / sizeof(list[0])); ai = ai->ai_next)
+		{
+			if(ai->ai_family == family && ai->ai_addr)
+				{ list[n++] = ai; }
+		}
+		if(family == AF_INET)
+			{ break; }
+	}
+
+	if(!n)
 	{
 		cs_log("can't resolve %s, error: %s", hostname, err ? gai_strerror(err) : "unknown");
+		if(res)
+			{ freeaddrinfo(res); }
+		return 0;
 	}
-	else
-	{
-		while (res)
-		{
-			if ((!forceV4 && !ipv6_found) || (forceV4))
-			{
-				ipv4addr = ((struct sockaddr_in *)(res->ai_addr))->sin_addr.s_addr;
-				if(res->ai_family == AF_INET)
-					{ cs_in6addr_ipv4map(addr, ipv4addr); }
-				else
-				{
-					IP_ASSIGN(*addr, SIN_GET_ADDR(*res->ai_addr));
-					ipv6_found = 1;
-				}
-				if(sa)
-					{ memcpy(sa, res->ai_addr, res->ai_addrlen); }
-				if(sa_len)
-					{ *sa_len = res->ai_addrlen; }
 
-				res = res->ai_next;
-			}
-			else
-			{
-				res = res->ai_next;
-			}
+	for(i = 0; cur && i < n; i++)
+	{
+		cs_addrinfo_ip(list[i], &addr);
+		if(IP_EQUAL(addr, *cur))
+		{
+			pos = next ? (i + 1) % n : i;
+			break;
 		}
 	}
 
-	if(res)
-		{ freeaddrinfo(res); }
-}
+	cs_addrinfo_ip(list[pos], ip);
+#ifdef IPV6SUPPORT
+	if(sa)
+		{ memcpy(sa, list[pos]->ai_addr, list[pos]->ai_addrlen); }
+	if(sa_len)
+		{ *sa_len = list[pos]->ai_addrlen; }
+#else
+	if(sa_len)
+		{ *sa_len = sizeof(*sa); }
 #endif
+
+	freeaddrinfo(res);
+	return pos + 1;
+}
 
 #if defined(IPV6SUPPORT) && defined(__linux__) && !defined(IPV6_V6ONLY)
 // azbox toolchain do not have this define

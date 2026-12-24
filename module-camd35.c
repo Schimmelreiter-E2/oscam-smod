@@ -833,7 +833,7 @@ int32_t camd35_tcp_connect(struct s_client *cl)
 			IN_ADDR_T last_ip;
 			IP_ASSIGN(last_ip, cl->ip);
 
-			if(!hostResolve(cl->reader))
+			if(!hostResolveNext(cl->reader)) // no answers: try the next address of the server
 			{
 				network_tcp_connection_close(cl->reader, "no ip");
 				return 0;
