@@ -31,6 +31,10 @@ case "$(uname -s)" in
 		mkdir -p "$HOME"
 		# the checkout was made by another git, as another owner
 		git config --global --add safe.directory '*'
+		# Git for Windows can have checked the files out with CRLF line endings, whatever
+		# its global configuration says: write them again as they are in the repository
+		git config core.autocrlf false
+		git checkout-index --force --all
 		;;
 esac
 
@@ -55,7 +59,7 @@ if [ "$private" = 1 ]; then
 		|| die "CARDLIST_PATCH can't be decoded (expected: the patch, gzip, then base64)"
 	# try it first: a patch that fails half way leaves parts of itself in reject files
 	patch -p1 -s --dry-run < "$patch_file" > /dev/null 2>&1 \
-		|| die "the card list patch doesn't apply to this source"
+		|| die "the card list patch doesn't apply to this source (cardlist.c: $(git ls-files --eol cardlist.c | tr -s ' \t' ' '))"
 	patch -p1 -s --no-backup-if-mismatch < "$patch_file" > /dev/null 2>&1 \
 		|| die "the card list patch doesn't apply to this source"
 	rm -f "$patch_file"
