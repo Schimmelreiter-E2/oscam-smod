@@ -89,6 +89,7 @@ static bool connect_to_radegast(void)
 		gRadegastFd = 0;
 		return false;
 	}
+	set_socket_dualstack(gRadegastFd); // the server may have an IPv4 address
 
 	int32_t flags = fcntl(gRadegastFd, F_GETFL);
 	fcntl(gRadegastFd, F_SETFL, flags | O_NONBLOCK);
@@ -1435,6 +1436,7 @@ static int32_t connect_to_stream(char *http_buf, int32_t http_buf_len, char *str
 
 	if ((streamfd = socket(DEFAULT_AF, SOCK_STREAM, 0)) == -1)
 		{ return streamfd; }
+	set_socket_dualstack(streamfd); // the source may have an IPv4 address
 
 	struct timeval tv;
 	tv.tv_sec = 2;
@@ -2000,6 +2002,7 @@ static void *stream_server(void)
 			cs_log("ERROR: cannot create stream server socket! (errno=%d %s)", errno, strerror(errno));
 			break;
 		}
+		set_socket_dualstack(listenfd); // listen on IPv4 too
 
 		bzero(&servaddr,sizeof(servaddr));
 		servaddr.sin6_family = AF_INET6;
