@@ -1,0 +1,61 @@
+name: Windows (Cygwin)
+
+# Builds oscam for 64 bit Windows with Cygwin (SSL, libusb, PC/SC) and offers
+# the binary together with the Cygwin DLLs it needs as one 7z archive.
+#
+# With the repository secrets CARDLIST_PATCH and PACKAGE_PASSWORD set, the
+# private card list patch is applied before the build and the archive is
+# encrypted with the password, see .github/scripts/windows-cygwin.sh.
+# Without them, e.g. in a fork, a plain build is made.
+#
+# No pull_request trigger on purpose: the secrets are only used for pushes
+# to this repository and for runs started by hand.
+
+on:
+  push:
+    branches: [ master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-cygwin-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build oscam (x86_64-pc-cygwin)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Keep Unix line endings
+        run: git config --global core.autocrlf input
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the version string counts the commits
+
+      - name: Install Cygwin
+        uses: cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18 # v7.0.0
+        with:
+          packages: >-
+            gcc-core make patch git gzip
+            libssl-devel libusb1.0-devel zlib-devel
+            w32api-headers w32api-runtime
+            p7zip
+
+      - name: Build and pack
+        id: build
+        env:
+          CARDLIST_PATCH: ${{ secrets.CARDLIST_PATCH }}
+          PACKAGE_PASSWORD: ${{ secrets.PACKAGE_PASSWORD }}
+        run: bash .github/scripts/windows-cygwin.sh
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.build.outputs.archive }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 30

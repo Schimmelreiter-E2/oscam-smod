@@ -1,0 +1,147 @@
+#!/bin/bash
+#
+# Builds oscam for Windows with Cygwin and packs the binary together with the
+# Cygwin DLLs it needs into one 7z archive. Called by the workflow
+# .github/workflows/windows-cygwin.yml and meant to run in a Cygwin shell.
+#
+# Private builds: the card list patch holds card keys and is not part of this
+# repository. If the secret CARDLIST_PATCH (the patch, gzip + base64) is set,
+# it is applied before the build. A binary built that way contains these keys,
+# so its archive is encrypted with the secret PACKAGE_PASSWORD.
+#
+# Nothing of the patch may get into the log: no command here prints it, and
+# cardlist.c is compiled with the compiler output hidden, because compiler
+# messages quote source lines.
+
+set -euo pipefail
+
+die()
+{
+	echo "error: $*" >&2
+	exit 1
+}
+
+cygwin=0
+case "$(uname -s)" in
+	CYGWIN*)
+		cygwin=1
+		# Cygwin tools only: the runner has other compilers, another make, patch and git in its PATH
+		PATH=/usr/bin:$(cygpath "$SYSTEMROOT")/system32
+		export PATH
+		mkdir -p "$HOME"
+		# the checkout was made by another git, as another owner
+		git config --global --add safe.directory '*'
+		;;
+esac
+
+# Take the secrets out of the environment of everything that is started from here
+cardlist_patch=${CARDLIST_PATCH:-}
+package_password=${PACKAGE_PASSWORD:-}
+unset CARDLIST_PATCH PACKAGE_PASSWORD
+
+make_args=(USE_SSL=1 USE_LIBUSB=1 USE_PCSC=1)
+
+private=0
+if [ -n "$cardlist_patch" ]; then
+	[ -n "$package_password" ] || die "CARDLIST_PATCH is set, but PACKAGE_PASSWORD is not: not building a package with the card list in it"
+	private=1
+fi
+
+if [ "$private" = 1 ]; then
+	echo "Applying the card list patch"
+	patch_file=$(mktemp)
+	trap 'rm -f "$patch_file"' EXIT
+	printf '%s' "$cardlist_patch" | base64 -d 2> /dev/null | gunzip > "$patch_file" 2> /dev/null \
+		|| die "CARDLIST_PATCH can't be decoded (expected: the patch, gzip, then base64)"
+	# try it first: a patch that fails half way leaves parts of itself in reject files
+	patch -p1 -s --dry-run < "$patch_file" > /dev/null 2>&1 \
+		|| die "the card list patch doesn't apply to this source"
+	patch -p1 -s --no-backup-if-mismatch < "$patch_file" > /dev/null 2>&1 \
+		|| die "the card list patch doesn't apply to this source"
+	rm -f "$patch_file"
+
+	echo "Compiling cardlist.c (compiler output hidden)"
+	objdir=$(make "${make_args[@]}" -pn 2> /dev/null | sed -n 's/^OBJDIR := //p' | head -n 1 || true)
+	[ -n "$objdir" ] || die "can't find out the object directory"
+	mkdir -p "$objdir"
+	make "${make_args[@]}" "$objdir/cardlist.o" > /dev/null 2>&1 \
+		|| die "cardlist.c doesn't compile with the patch"
+fi
+
+echo "Building"
+make "${make_args[@]}" -j"$(nproc)"
+
+# The stripped binary, whatever suffix the build gave it
+find_bin()
+{
+	local f
+	for f in Distribution/"$1"-*; do
+		case "$f" in
+			*.debug | *.debug.exe) ;;
+			*)
+				[ -f "$f" ] && echo "$f" && return
+				;;
+		esac
+	done
+	return 0
+}
+
+oscam_bin=$(find_bin oscam)
+[ -n "$oscam_bin" ] || die "no oscam binary in Distribution/"
+smargo_bin=$(find_bin list_smargo)
+
+# oscam-<version>-<target>, without the ".exe" the Makefile puts into the name
+name=$(basename "$oscam_bin")
+name=${name//.exe/}
+
+stage=$(mktemp -d)
+cp "$oscam_bin" "$stage/oscam.exe"
+[ -z "$smargo_bin" ] || cp "$smargo_bin" "$stage/list_smargo.exe"
+
+if [ "$cygwin" = 1 ]; then
+	# The Cygwin DLLs the binaries are linked to
+	ldd "$stage"/*.exe | awk '$3 ~ /^\/usr\/bin\/.*\.dll$/ { print $3 }' | sort -u | while read -r dll; do
+		cp "$dll" "$stage/"
+	done
+fi
+
+{
+	echo "$name"
+	echo
+	echo "commit:    $(git rev-parse HEAD)"
+	echo "built:     $(date -u '+%Y-%m-%d %H:%M UTC')"
+	if [ "$private" = 1 ]; then
+		echo "card list: private patch applied"
+	else
+		echo "card list: as in the repository"
+	fi
+	if [ "$cygwin" = 1 ]; then
+		echo
+		echo "Cygwin DLLs:"
+		for dll in "$stage"/*.dll; do
+			printf '  %-22s %s\n' "$(basename "$dll")" "$(cygcheck -f "/usr/bin/$(basename "$dll")" 2> /dev/null | head -n 1)"
+		done
+	fi
+	echo
+	# also a test: the binary starts with the DLLs packed next to it
+	"$stage/oscam.exe" -V
+} > "$stage/BUILD.txt"
+
+mkdir -p upload
+archive=upload/$name.7z
+rm -f "$archive"
+if [ "$private" = 1 ]; then
+	(cd "$stage" && 7z a -t7z -mhe=on -p"$package_password" "$OLDPWD/$archive" ./* > /dev/null)
+	7z t -p"$package_password" "$archive" > /dev/null || die "the archive can't be read back"
+	echo "Packed and encrypted: $archive"
+else
+	(cd "$stage" && 7z a -t7z "$OLDPWD/$archive" ./* > /dev/null)
+	echo "Packed: $archive"
+fi
+rm -rf "$stage"
+
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+	output=$GITHUB_OUTPUT
+	[ "$cygwin" = 0 ] || output=$(cygpath -u "$output")
+	echo "archive=$archive" >> "$output"
+fi
