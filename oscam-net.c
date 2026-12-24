@@ -299,9 +299,22 @@ static void cs_addrinfo_ip(struct addrinfo *ai, IN_ADDR_T *ip)
 #endif
 }
 
+// Order of the addresses of a host name: IPv6 first, then IPv4, each sorted by address
+static int32_t cs_addrinfo_cmp(struct addrinfo *a, struct addrinfo *b)
+{
+	if(a->ai_family != b->ai_family)
+		{ return (a->ai_family == AF_INET6) ? -1 : 1; }
+
+	if(a->ai_family == AF_INET6)
+		{ return memcmp(&((struct sockaddr_in6 *)(a->ai_addr))->sin6_addr, &((struct sockaddr_in6 *)(b->ai_addr))->sin6_addr, sizeof(struct in6_addr)); }
+
+	return memcmp(&((struct sockaddr_in *)(a->ai_addr))->sin_addr, &((struct sockaddr_in *)(b->ai_addr))->sin_addr, sizeof(struct in_addr));
+}
+
 /*
  * Resolves hostname and returns one of its addresses in ip (and in sa/sa_len if given).
- * A host name can have several addresses. They are used in the order IPv6 first, then IPv4:
+ * A host name can have several addresses. They are used in a fixed order, whatever order
+ * the resolver returns them in: IPv6 first, then IPv4, each sorted by address.
  *   cur is NULL or not (or no longer) an address of the host: the first address is returned
  *   cur is an address of the host: this address is returned again or, if next is set,
  *                                  the address following it (round robin)
@@ -312,7 +325,7 @@ static void cs_addrinfo_ip(struct addrinfo *ai, IN_ADDR_T *ip)
 int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, bool next, bool ipv4only, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len)
 {
 	struct addrinfo hints, *res = NULL, *ai, *list[16];
-	int32_t family, i, n = 0, pos = 0;
+	int32_t i, n = 0, pos = 0;
 	IN_ADDR_T addr;
 
 	memset(&hints, 0, sizeof(hints));
@@ -329,15 +342,19 @@ int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, bool next, bool ipv4
 	if(err != 0)
 		{ res = NULL; }
 
-	for(family = AF_INET6; ; family = AF_INET) // IPv6 addresses first, then IPv4
+	for(ai = res; ai && n < (int32_t)(sizeof(list) / sizeof(list[0])); ai = ai->ai_next)
 	{
-		for(ai = res; ai && n < (int32_t)(sizeof(list) / sizeof(list[0])); ai = ai->ai_next)
-		{
-			if(ai->ai_family == family && ai->ai_addr)
-				{ list[n++] = ai; }
-		}
-		if(family == AF_INET)
-			{ break; }
+		if(!ai->ai_addr || (ai->ai_family != AF_INET6 && ai->ai_family != AF_INET))
+			{ continue; }
+
+		for(i = 0; i < n && cs_addrinfo_cmp(ai, list[i]) > 0; i++) { } // sorted insert
+
+		if(i < n && cs_addrinfo_cmp(ai, list[i]) == 0)
+			{ continue; } // already in the list
+
+		memmove(&list[i + 1], &list[i], (n - i) * sizeof(list[0]));
+		list[i] = ai;
+		n++;
 	}
 
 	if(!n)
