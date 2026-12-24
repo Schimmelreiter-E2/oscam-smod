@@ -783,7 +783,9 @@ static int32_t host_resolve(struct s_reader *rdr, int32_t mode)
 	if(mode == ADDR_NEXT)
 		{ rdr->addr_failed = time(NULL); }
 
-	int32_t pos = cs_resolve_rr(rdr->device, (mode == ADDR_FIRST) ? NULL : &cl->ip, mode == ADDR_NEXT, rdr->ipv4force, &cl->ip, &cl->udp_sa, &cl->udp_sa_len);
+	// a reader keeps using the last known addresses of its server for as long as the name can't be resolved
+	int32_t flags = RESOLVE_KEEP | (mode == ADDR_NEXT ? RESOLVE_NEXT : 0) | (rdr->ipv4force ? RESOLVE_IPV4ONLY : 0);
+	int32_t pos = cs_resolve_rr(rdr->device, (mode == ADDR_FIRST) ? NULL : &cl->ip, flags, &cl->ip, &cl->udp_sa, &cl->udp_sa_len);
 #ifndef IPV6SUPPORT
 	if(!pos)
 		{ set_null_ip(&cl->ip); }

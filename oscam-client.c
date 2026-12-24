@@ -201,16 +201,32 @@ static void cs_fake_client(struct s_client *client, char *usr, int32_t uniq, IN_
 	cs_writeunlock(__func__, &fakeuser_lock);
 }
 
+/* Tells if the account has a client that is still connected, apart from client itself. */
+static bool cs_account_connected(struct s_auth *account, struct s_client *client)
+{
+	struct s_client *cl;
+	bool connected = false;
+	cs_readlock(__func__, &clientlist_lock);
+	for(cl = first_client->next; cl && !connected; cl = cl->next)
+		{ connected = (cl != client && cl->typ == 'c' && cl->pcrc && cl->account == account && !cl->kill); }
+	cs_readunlock(__func__, &clientlist_lock);
+	return connected;
+}
+
 /* Resolves the ip of the hostname of the specified account and saves it in account->dynip.
-   A hostname can have several addresses: if ip is one of them, that one is saved, otherwise
-   the first one. */
-static void cs_user_resolve(struct s_auth *account, IN_ADDR_T *ip)
+   A hostname can have several addresses: if the ip of client is one of them, that one is
+   saved, otherwise the first one.
+   If the hostname can't be resolved, its last known addresses are used: without age limit
+   while the account still has a connected client, otherwise for a limited time after they
+   were resolved or its last client disconnected (see free_client). A short outage of the
+   name resolution must not lock out a client that was connected just before. */
+static void cs_user_resolve(struct s_auth *account, struct s_client *client)
 {
 	if(account->dyndns)
 	{
 		IN_ADDR_T lastip;
 		IP_ASSIGN(lastip, account->dynip);
-		cs_resolve_rr(account->dyndns, ip, false, false, &account->dynip, NULL, NULL);
+		cs_resolve_rr(account->dyndns, &client->ip, cs_account_connected(account, client) ? RESOLVE_KEEP : 0, &account->dynip, NULL, NULL);
 		if(!IP_EQUAL(lastip, account->dynip))
 		{
 			cs_log("%s: resolved ip=%s", account->dyndns, cs_inet_ntoa(account->dynip));
@@ -425,7 +441,7 @@ int32_t cs_auth_client(struct s_client *client, struct s_auth *account, const ch
 			if(IP_ISSET(client->ip) && account->dyndns)
 			{
 				if(!IP_EQUAL(client->ip, account->dynip))
-					{ cs_user_resolve(account, &client->ip); }
+					{ cs_user_resolve(account, client); }
 				if(!IP_EQUAL(client->ip, account->dynip))
 				{
 					cs_add_violation(client, account->usr);
@@ -761,6 +777,10 @@ void free_client(struct s_client *cl)
 	}
 
 	struct s_reader *rdr = cl->reader;
+
+	// The hostname of the account was in use by a logged in client until now (pcrc is set at login)
+	if(cl->typ == 'c' && cl->pcrc && cl->account && cl->account->dyndns)
+		{ cs_resolve_used(cl->account->dyndns); }
 
 	// Remove client from client list. kill_thread also removes this client, so here just if client exits itself...
 	struct s_client *prev, *cl2;

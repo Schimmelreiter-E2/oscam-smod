@@ -29,7 +29,11 @@ void cs_inet_ntoa_init(void);
 char *cs_inet_ntoa(IN_ADDR_T addr);
 void cs_inet_addr(char *txt, IN_ADDR_T *out);
 void cs_resolve(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
-int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, bool next, bool ipv4only, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len);
+#define RESOLVE_NEXT     1 // return the address following the current one
+#define RESOLVE_IPV4ONLY 2 // use the IPv4 addresses of the name only
+#define RESOLVE_KEEP     4 // if the name can't be resolved, use its last known addresses however old they are
+int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, int32_t flags, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len);
+void cs_resolve_used(const char *hostname);
 #ifdef IPV6SUPPORT
 void cs_resolve_v4(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
 #endif
