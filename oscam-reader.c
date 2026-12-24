@@ -752,7 +752,13 @@ void casc_check_dcw(struct s_reader *reader, int32_t idx, int32_t rc, uint8_t *c
 	cl->pending = pending;
 }
 
-int32_t hostResolve(struct s_reader *rdr)
+/*
+ * Resolves the address of the server of a reader. A server name can have several addresses:
+ * the one in use is kept as long as the name still resolves to it, otherwise the first one
+ * is taken (IPv6 before IPv4). With next set, the address following the one in use is taken
+ * (round robin). Returns the position (1 = first) of the address or 0 if there is none.
+ */
+static int32_t host_resolve(struct s_reader *rdr, bool next)
 {
 	struct s_client *cl = rdr->client;
 
@@ -760,30 +766,33 @@ int32_t hostResolve(struct s_reader *rdr)
 
 	IN_ADDR_T last_ip;
 	IP_ASSIGN(last_ip, cl->ip);
-/*
-	force v4/v6 hostResolve
-*/
-#ifdef IPV6SUPPORT
-	if (rdr->ipv4force || rdr->ipv6_connect_failed)
-	{
-		cs_resolve_v4(rdr->device, &cl->ip, &cl->udp_sa, &cl->udp_sa_len);
-		rdr->ipv6_connect_failed = 0; // reset ipv6 connection fail to retry on next connect cycle
-	}
-	else
-	{
-#endif
-		cs_resolve(rdr->device, &cl->ip, &cl->udp_sa, &cl->udp_sa_len);
-#ifdef IPV6SUPPORT
-	}
+
+	int32_t pos = cs_resolve_rr(rdr->device, &cl->ip, next, rdr->ipv4force, &cl->ip, &cl->udp_sa, &cl->udp_sa_len);
+#ifndef IPV6SUPPORT
+	if(!pos)
+		{ set_null_ip(&cl->ip); }
 #endif
 	IP_ASSIGN(SIN_GET_ADDR(cl->udp_sa), cl->ip);
 
 	if(!IP_EQUAL(cl->ip, last_ip))
 	{
-		cs_log("%s: resolved ip=%s", rdr->device, cs_inet_ntoa(cl->ip));
+		cs_log("%s: %s ip=%s", rdr->device, next ? "next address" : "resolved", cs_inet_ntoa(cl->ip));
 	}
 
-	return IP_ISSET(cl->ip);
+	if(!IP_ISSET(cl->ip)) { return 0; }
+
+	return pos ? pos : 1;
+}
+
+int32_t hostResolve(struct s_reader *rdr)
+{
+	return host_resolve(rdr, false);
+}
+
+// The address in use does not work: move on to the next address of the server
+int32_t hostResolveNext(struct s_reader *rdr)
+{
+	return host_resolve(rdr, true);
 }
 
 void clear_block_delay(struct s_reader *rdr)
@@ -828,7 +837,18 @@ int32_t is_connect_blocked(struct s_reader *rdr)
 	return blocked;
 }
 
-int32_t network_tcp_connection_open(struct s_reader *rdr)
+// The address in use failed. If the server has another address, that one is tried next (right
+// away if retry is set). The connect is only blocked for a while after all of them failed.
+static int32_t connect_failed(struct s_reader *rdr, bool retry)
+{
+	if(hostResolveNext(rdr) > 1)
+		{ return retry ? -2 : -1; }
+
+	block_connect(rdr);
+	return -1;
+}
+
+static int32_t tcp_connection_open(struct s_reader *rdr)
 {
 	if(!rdr || !rdr->client) { return -1; }
 	struct s_client *client = rdr->client;
@@ -887,8 +907,7 @@ int32_t network_tcp_connection_open(struct s_reader *rdr)
 	{
 		rdr_log(rdr, "Socket creation failed (errno=%d %s)", errno, strerror(errno));
 		client->udp_fd = 0;
-		block_connect(rdr);
-		return -1;
+		return connect_failed(rdr, true);
 	}
 
 	set_socket_priority(client->udp_fd, cfg.netprio);
@@ -981,23 +1000,11 @@ int32_t network_tcp_connection_open(struct s_reader *rdr)
 		}
 		if(r != 0)
 		{
+			bool timed_out = (errno == ETIMEDOUT);
 			rdr_log(rdr, "connect failed: %s", strerror(errno));
-#ifdef IPV6SUPPORT
-			if (!IN6_IS_ADDR_V4MAPPED(&rdr->client->ip) && !IN6_IS_ADDR_V4COMPAT(&rdr->client->ip) && !rdr->ipv6_connect_failed)
-			{
-				rdr->ipv6_connect_failed = 1;
-				rdr_log(rdr, "connect via IPv6(%s) failed - try IPv4 fallback", cs_inet_ntoa(rdr->client->ip));
-			}
-			else
-			{
-#endif
-				block_connect(rdr); // connect has failed. Block connect for a while
-#ifdef IPV6SUPPORT
-			}
-#endif
 			close(client->udp_fd);
 			client->udp_fd = 0;
-			return -1;
+			return connect_failed(rdr, !timed_out); // after a timeout the next address has to wait for the next call
 		}
 	}
 
@@ -1013,6 +1020,17 @@ int32_t network_tcp_connection_open(struct s_reader *rdr)
 	rdr->tcp_connected = 1;
 	rdr_log_dbg(rdr, D_TRACE, "connect successful fd=%d", client->udp_fd);
 	return client->udp_fd;
+}
+
+int32_t network_tcp_connection_open(struct s_reader *rdr)
+{
+	int32_t i, handle = -2;
+
+	// -2: the address failed quickly and the server has another one, which is tried right away
+	for(i = 0; i < 16 && handle == -2; i++)
+		{ handle = tcp_connection_open(rdr); }
+
+	return (handle == -2) ? -1 : handle;
 }
 
 void network_tcp_connection_close(struct s_reader *reader, char *reason)

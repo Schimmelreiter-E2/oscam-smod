@@ -29,6 +29,7 @@ void cs_inet_ntoa_init(void);
 char *cs_inet_ntoa(IN_ADDR_T addr);
 void cs_inet_addr(char *txt, IN_ADDR_T *out);
 void cs_resolve(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
+int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, bool next, bool ipv4only, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len);
 #ifdef IPV6SUPPORT
 void cs_resolve_v4(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
 #endif
