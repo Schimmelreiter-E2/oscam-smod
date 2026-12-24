@@ -10117,7 +10117,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
 		if(hosts[i][0])
 		{
 			// a name can have several addresses: take the one the request comes from if it is among them
-			cs_resolve_rr(hosts[i], &addr, false, false, &resolved[i], NULL, NULL);
+			cs_resolve_rr(hosts[i], &addr, 0, &resolved[i], NULL, NULL);
 			cs_log_dbg(D_TRACE, "WebIf: httpdyndns [%d] resolved %s to %s ", i, hosts[i], cs_inet_ntoa(resolved[i]));
 		}
 	}

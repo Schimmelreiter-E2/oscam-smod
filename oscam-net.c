@@ -283,12 +283,15 @@ uint32_t cs_getIPfromHost(const char *hostname)
 #ifdef IPV6SUPPORT
 void cs_getIPv6fromHost(const char *hostname, struct in6_addr *addr, struct sockaddr_storage *sa, socklen_t *sa_len, uint8_t forceV4)
 {
-	cs_resolve_rr(hostname, NULL, false, forceV4, addr, sa, sa_len);
+	cs_resolve_rr(hostname, NULL, RESOLVE_KEEP | (forceV4 ? RESOLVE_IPV4ONLY : 0), addr, sa, sa_len);
 }
 #endif
 
 #define RESOLVE_MAX_ADDR 16   // addresses used per host name
 #define RESOLVE_CACHE_SIZE 32 // host names whose last known addresses are remembered
+#ifndef RESOLVE_KEEP_SECONDS
+#define RESOLVE_KEEP_SECONDS 3600 // how long the last known addresses stay valid after they were resolved or in use
+#endif
 
 struct resolved_addr
 {
@@ -301,6 +304,7 @@ struct resolved_addr
 struct resolved_host
 {
 	char name[128];
+	time_t used; // when the addresses were resolved or in use last, see cs_resolve_used()
 	int32_t n;
 	struct resolved_addr addr[RESOLVE_MAX_ADDR];
 };
@@ -328,17 +332,45 @@ static int32_t resolved_cmp(struct resolved_addr *a, struct resolved_addr *b)
 	return memcmp(&a->ip, &b->ip, sizeof(a->ip));
 }
 
+// Returns the remembered addresses of hostname, call with resolve_cache_lock held
+static struct resolved_host *resolved_find(const char *hostname)
+{
+	int32_t i;
+	for(i = 0; i < RESOLVE_CACHE_SIZE; i++)
+	{
+		if(resolve_cache[i].n && streq(resolve_cache[i].name, hostname))
+			{ return &resolve_cache[i]; }
+	}
+	return NULL;
+}
+
+/*
+ * The last known addresses of hostname are in use right now, e.g. by a client that is
+ * connected from one of them. They stay valid for RESOLVE_KEEP_SECONDS from now on.
+ */
+void cs_resolve_used(const char *hostname)
+{
+	SAFE_MUTEX_LOCK(&resolve_cache_lock);
+	struct resolved_host *host = resolved_find(hostname);
+	if(host)
+		{ host->used = time(NULL); }
+	SAFE_MUTEX_UNLOCK(&resolve_cache_lock);
+}
+
 /*
  * Fills list with the addresses of hostname in a fixed order, whatever order the resolver
- * returns them in: IPv6 first, then IPv4, each sorted by address. If the name can't be
- * resolved, the addresses it had when it could be resolved last are used.
+ * returns them in: IPv6 first, then IPv4, each sorted by address.
+ * If the name can't be resolved, the addresses it had when it could be resolved last are
+ * used, as long as they were resolved or in use within the last RESOLVE_KEEP_SECONDS.
+ * With keep set, they are used however old they are.
  * Returns the number of addresses.
  */
-static int32_t cs_resolve_all(const char *hostname, struct resolved_addr *list)
+static int32_t cs_resolve_all(const char *hostname, struct resolved_addr *list, bool keep)
 {
 	struct addrinfo hints, *res = NULL, *ai;
-	struct resolved_host *host = NULL;
+	struct resolved_host *host;
 	struct resolved_addr addr;
+	const char *note = "";
 	int32_t i, n = 0;
 
 	memset(&hints, 0, sizeof(hints));
@@ -392,15 +424,7 @@ static int32_t cs_resolve_all(const char *hostname, struct resolved_addr *list)
 		{ freeaddrinfo(res); }
 
 	SAFE_MUTEX_LOCK(&resolve_cache_lock);
-	for(i = 0; i < RESOLVE_CACHE_SIZE; i++)
-	{
-		if(resolve_cache[i].n && streq(resolve_cache[i].name, hostname))
-		{
-			host = &resolve_cache[i];
-			break;
-		}
-	}
-
+	host = resolved_find(hostname);
 	if(n && cs_strlen(hostname) < sizeof(host->name)) // remember the addresses
 	{
 		if(!host)
@@ -410,22 +434,21 @@ static int32_t cs_resolve_all(const char *hostname, struct resolved_addr *list)
 			cs_strncpy(host->name, hostname, sizeof(host->name));
 		}
 		host->n = n;
+		host->used = time(NULL);
 		memcpy(host->addr, list, n * sizeof(list[0]));
 	}
-	else if(!n && host) // use the last known addresses
+	else if(!n && host && (keep || llabs(time(NULL) - host->used) <= RESOLVE_KEEP_SECONDS))
 	{
-		n = host->n;
+		n = host->n; // use the last known addresses
 		memcpy(list, host->addr, n * sizeof(list[0]));
+		note = " - using the last known result";
 	}
-	else
-		{ host = NULL; }
+	else if(!n && host)
+		{ note = " - the last known result is too old"; }
 	SAFE_MUTEX_UNLOCK(&resolve_cache_lock);
 
 	if(err != 0 || !n)
-	{
-		cs_log("can't resolve %s, error: %s%s", hostname, err ? gai_strerror(err) : "unknown",
-			n ? " - using the last known result" : "");
-	}
+		{ cs_log("can't resolve %s, error: %s%s", hostname, err ? gai_strerror(err) : "unknown", note); }
 
 	return n;
 }
@@ -434,20 +457,22 @@ static int32_t cs_resolve_all(const char *hostname, struct resolved_addr *list)
  * Resolves hostname and returns one of its addresses in ip (and in sa/sa_len if given).
  * A host name can have several addresses, see cs_resolve_all() for their order:
  *   cur is NULL or not (or no longer) an address of the host: the first address is returned
- *   cur is an address of the host: this address is returned again or, if next is set,
+ *   cur is an address of the host: this address is returned again or, with RESOLVE_NEXT,
  *                                  the address following it (round robin)
- * ipv4only limits the addresses to IPv4.
+ * flags: RESOLVE_NEXT, RESOLVE_IPV4ONLY (limits the addresses to IPv4) and RESOLVE_KEEP
+ *        (no age limit for the last known addresses if the name can't be resolved)
  * Returns the position (1 = first) of the returned address or 0 if hostname can't be
- * resolved and never could. ip, sa and sa_len are left untouched in that case.
+ * resolved and there are no last known addresses to use instead. ip, sa and sa_len are
+ * left untouched in that case.
  */
-int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, bool next, bool ipv4only, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len)
+int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, int32_t flags, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len)
 {
 	struct resolved_addr list[RESOLVE_MAX_ADDR];
 	int32_t i, n, pos = 0;
 
-	n = cs_resolve_all(hostname, list);
+	n = cs_resolve_all(hostname, list, flags & RESOLVE_KEEP);
 
-	if(ipv4only) // IPv4 addresses are at the end of the list
+	if(flags & RESOLVE_IPV4ONLY) // IPv4 addresses are at the end of the list
 	{
 		for(i = 0; i < n && !resolved_is_ipv4(&list[i]); i++) { }
 		n -= i;
@@ -461,7 +486,7 @@ int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, bool next, bool ipv4
 	{
 		if(IP_EQUAL(list[i].ip, *cur))
 		{
-			pos = next ? (i + 1) % n : i;
+			pos = (flags & RESOLVE_NEXT) ? (i + 1) % n : i;
 			break;
 		}
 	}
