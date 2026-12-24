@@ -29,8 +29,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - name: Keep Unix line endings
-        run: git config --global core.autocrlf input
+      - name: Configure git
+        # LF line endings in the checkout. And when the job ends, the checkout action cleans
+        # up with the git it finds first, which then is the one of Cygwin: without this
+        # exception that one refuses the work tree and the run gets a warning.
+        run: |
+          git config --global core.autocrlf input
+          git config --global --add safe.directory '*'
 
       - uses: actions/checkout@v7
         with:

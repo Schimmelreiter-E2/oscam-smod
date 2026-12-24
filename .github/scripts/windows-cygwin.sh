@@ -34,8 +34,10 @@ case "$(uname -s)" in
 		mkdir -p "$HOME"
 		# the checkout was made by another git, as another owner
 		git config --global --add safe.directory '*'
-		# Git for Windows can have checked the files out with CRLF line endings, whatever
-		# its global configuration says: write them again as they are in the repository
+		# The checkout was made by Git for Windows. Write the files again with this git and
+		# without any conversion of line endings: the first run of this job could not apply
+		# the card list patch to the checkout as it was, and could after this.
+		echo "Files checked out with CRLF instead of LF: $(git ls-files --eol | grep -c 'i/lf *w/crlf' || true)"
 		git config core.autocrlf false
 		git checkout-index --force --all
 		;;
