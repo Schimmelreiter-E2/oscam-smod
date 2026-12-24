@@ -287,106 +287,214 @@ void cs_getIPv6fromHost(const char *hostname, struct in6_addr *addr, struct sock
 }
 #endif
 
-static void cs_addrinfo_ip(struct addrinfo *ai, IN_ADDR_T *ip)
+#define RESOLVE_MAX_ADDR 16   // addresses used per host name
+#define RESOLVE_CACHE_SIZE 32 // host names whose last known addresses are remembered
+
+struct resolved_addr
+{
+	IN_ADDR_T ip; // with IPv6 support, IPv4 addresses are stored v4-mapped
+#ifdef IPV6SUPPORT
+	uint32_t scope_id;
+#endif
+};
+
+struct resolved_host
+{
+	char name[128];
+	int32_t n;
+	struct resolved_addr addr[RESOLVE_MAX_ADDR];
+};
+
+static struct resolved_host resolve_cache[RESOLVE_CACHE_SIZE];
+static int32_t resolve_cache_next;
+static pthread_mutex_t resolve_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static bool resolved_is_ipv4(struct resolved_addr *a)
 {
 #ifdef IPV6SUPPORT
-	if(ai->ai_family == AF_INET)
-		{ cs_in6addr_ipv4map(ip, ((struct sockaddr_in *)(ai->ai_addr))->sin_addr.s_addr); }
-	else
-		{ IP_ASSIGN(*ip, SIN_GET_ADDR(*ai->ai_addr)); }
+	return IN6_IS_ADDR_V4MAPPED(&a->ip);
 #else
-	*ip = ((struct sockaddr_in *)(ai->ai_addr))->sin_addr.s_addr;
+	(void)a;
+	return true;
 #endif
 }
 
 // Order of the addresses of a host name: IPv6 first, then IPv4, each sorted by address
-static int32_t cs_addrinfo_cmp(struct addrinfo *a, struct addrinfo *b)
+static int32_t resolved_cmp(struct resolved_addr *a, struct resolved_addr *b)
 {
-	if(a->ai_family != b->ai_family)
-		{ return (a->ai_family == AF_INET6) ? -1 : 1; }
+	if(resolved_is_ipv4(a) != resolved_is_ipv4(b))
+		{ return resolved_is_ipv4(a) ? 1 : -1; }
 
-	if(a->ai_family == AF_INET6)
-		{ return memcmp(&((struct sockaddr_in6 *)(a->ai_addr))->sin6_addr, &((struct sockaddr_in6 *)(b->ai_addr))->sin6_addr, sizeof(struct in6_addr)); }
-
-	return memcmp(&((struct sockaddr_in *)(a->ai_addr))->sin_addr, &((struct sockaddr_in *)(b->ai_addr))->sin_addr, sizeof(struct in_addr));
+	return memcmp(&a->ip, &b->ip, sizeof(a->ip));
 }
 
 /*
- * Resolves hostname and returns one of its addresses in ip (and in sa/sa_len if given).
- * A host name can have several addresses. They are used in a fixed order, whatever order
- * the resolver returns them in: IPv6 first, then IPv4, each sorted by address.
- *   cur is NULL or not (or no longer) an address of the host: the first address is returned
- *   cur is an address of the host: this address is returned again or, if next is set,
- *                                  the address following it (round robin)
- * ipv4only limits the addresses to IPv4.
- * Returns the position (1 = first) of the returned address or 0 if hostname can't be
- * resolved. ip, sa and sa_len are left untouched in that case.
+ * Fills list with the addresses of hostname in a fixed order, whatever order the resolver
+ * returns them in: IPv6 first, then IPv4, each sorted by address. If the name can't be
+ * resolved, the addresses it had when it could be resolved last are used.
+ * Returns the number of addresses.
  */
-int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, bool next, bool ipv4only, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len)
+static int32_t cs_resolve_all(const char *hostname, struct resolved_addr *list)
 {
-	struct addrinfo hints, *res = NULL, *ai, *list[16];
-	int32_t i, n = 0, pos = 0;
-	IN_ADDR_T addr;
+	struct addrinfo hints, *res = NULL, *ai;
+	struct resolved_host *host = NULL;
+	struct resolved_addr addr;
+	int32_t i, n = 0;
 
 	memset(&hints, 0, sizeof(hints));
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_protocol = IPPROTO_TCP;
 #ifdef IPV6SUPPORT
-	hints.ai_family = ipv4only ? AF_INET : AF_UNSPEC;
+	hints.ai_family = AF_UNSPEC;
 #else
 	hints.ai_family = AF_INET;
-	(void)ipv4only;
 #endif
 
 	int32_t err = getaddrinfo(hostname, NULL, &hints, &res);
 	if(err != 0)
 		{ res = NULL; }
 
-	for(ai = res; ai && n < (int32_t)(sizeof(list) / sizeof(list[0])); ai = ai->ai_next)
+	for(ai = res; ai && n < RESOLVE_MAX_ADDR; ai = ai->ai_next)
 	{
-		if(!ai->ai_addr || (ai->ai_family != AF_INET6 && ai->ai_family != AF_INET))
+		if(!ai->ai_addr)
 			{ continue; }
 
-		for(i = 0; i < n && cs_addrinfo_cmp(ai, list[i]) > 0; i++) { } // sorted insert
+		memset(&addr, 0, sizeof(addr));
+		if(ai->ai_family == AF_INET)
+		{
+#ifdef IPV6SUPPORT
+			cs_in6addr_ipv4map(&addr.ip, ((struct sockaddr_in *)(ai->ai_addr))->sin_addr.s_addr);
+#else
+			addr.ip = ((struct sockaddr_in *)(ai->ai_addr))->sin_addr.s_addr;
+#endif
+		}
+#ifdef IPV6SUPPORT
+		else if(ai->ai_family == AF_INET6)
+		{
+			IP_ASSIGN(addr.ip, SIN_GET_ADDR(*ai->ai_addr));
+			addr.scope_id = ((struct sockaddr_in6 *)(ai->ai_addr))->sin6_scope_id;
+		}
+#endif
+		else
+			{ continue; }
 
-		if(i < n && cs_addrinfo_cmp(ai, list[i]) == 0)
+		for(i = 0; i < n && resolved_cmp(&addr, &list[i]) > 0; i++) { } // sorted insert
+
+		if(i < n && resolved_cmp(&addr, &list[i]) == 0)
 			{ continue; } // already in the list
 
 		memmove(&list[i + 1], &list[i], (n - i) * sizeof(list[0]));
-		list[i] = ai;
+		list[i] = addr;
 		n++;
 	}
 
-	if(!n)
+	if(res)
+		{ freeaddrinfo(res); }
+
+	SAFE_MUTEX_LOCK(&resolve_cache_lock);
+	for(i = 0; i < RESOLVE_CACHE_SIZE; i++)
 	{
-		cs_log("can't resolve %s, error: %s", hostname, err ? gai_strerror(err) : "unknown");
-		if(res)
-			{ freeaddrinfo(res); }
-		return 0;
+		if(resolve_cache[i].n && streq(resolve_cache[i].name, hostname))
+		{
+			host = &resolve_cache[i];
+			break;
+		}
 	}
+
+	if(n && cs_strlen(hostname) < sizeof(host->name)) // remember the addresses
+	{
+		if(!host)
+		{
+			host = &resolve_cache[resolve_cache_next];
+			resolve_cache_next = (resolve_cache_next + 1) % RESOLVE_CACHE_SIZE;
+			cs_strncpy(host->name, hostname, sizeof(host->name));
+		}
+		host->n = n;
+		memcpy(host->addr, list, n * sizeof(list[0]));
+	}
+	else if(!n && host) // use the last known addresses
+	{
+		n = host->n;
+		memcpy(list, host->addr, n * sizeof(list[0]));
+	}
+	else
+		{ host = NULL; }
+	SAFE_MUTEX_UNLOCK(&resolve_cache_lock);
+
+	if(err != 0 || !n)
+	{
+		cs_log("can't resolve %s, error: %s%s", hostname, err ? gai_strerror(err) : "unknown",
+			n ? " - using the last known result" : "");
+	}
+
+	return n;
+}
+
+/*
+ * Resolves hostname and returns one of its addresses in ip (and in sa/sa_len if given).
+ * A host name can have several addresses, see cs_resolve_all() for their order:
+ *   cur is NULL or not (or no longer) an address of the host: the first address is returned
+ *   cur is an address of the host: this address is returned again or, if next is set,
+ *                                  the address following it (round robin)
+ * ipv4only limits the addresses to IPv4.
+ * Returns the position (1 = first) of the returned address or 0 if hostname can't be
+ * resolved and never could. ip, sa and sa_len are left untouched in that case.
+ */
+int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, bool next, bool ipv4only, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len)
+{
+	struct resolved_addr list[RESOLVE_MAX_ADDR];
+	int32_t i, n, pos = 0;
+
+	n = cs_resolve_all(hostname, list);
+
+	if(ipv4only) // IPv4 addresses are at the end of the list
+	{
+		for(i = 0; i < n && !resolved_is_ipv4(&list[i]); i++) { }
+		n -= i;
+		memmove(&list[0], &list[i], n * sizeof(list[0]));
+	}
+
+	if(!n)
+		{ return 0; }
 
 	for(i = 0; cur && i < n; i++)
 	{
-		cs_addrinfo_ip(list[i], &addr);
-		if(IP_EQUAL(addr, *cur))
+		if(IP_EQUAL(list[i].ip, *cur))
 		{
 			pos = next ? (i + 1) % n : i;
 			break;
 		}
 	}
 
-	cs_addrinfo_ip(list[pos], ip);
+	IP_ASSIGN(*ip, list[pos].ip);
 #ifdef IPV6SUPPORT
+	struct sockaddr_storage ss;
+	socklen_t len;
+	memset(&ss, 0, sizeof(ss));
+	if(resolved_is_ipv4(&list[pos]))
+	{
+		struct sockaddr_in *sin = (struct sockaddr_in *)&ss;
+		sin->sin_family = AF_INET;
+		memcpy(&sin->sin_addr, &list[pos].ip.s6_addr[12], sizeof(sin->sin_addr));
+		len = sizeof(*sin);
+	}
+	else
+	{
+		struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&ss;
+		sin6->sin6_family = AF_INET6;
+		sin6->sin6_addr = list[pos].ip;
+		sin6->sin6_scope_id = list[pos].scope_id;
+		len = sizeof(*sin6);
+	}
 	if(sa)
-		{ memcpy(sa, list[pos]->ai_addr, list[pos]->ai_addrlen); }
+		{ memcpy(sa, &ss, len); }
 	if(sa_len)
-		{ *sa_len = list[pos]->ai_addrlen; }
+		{ *sa_len = len; }
 #else
 	if(sa_len)
 		{ *sa_len = sizeof(*sa); }
 #endif
 
-	freeaddrinfo(res);
 	return pos + 1;
 }
 
