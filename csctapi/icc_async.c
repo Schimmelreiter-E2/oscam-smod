@@ -287,6 +287,9 @@ int32_t ICC_Async_Activate(struct s_reader *reader, ATR *atr, uint16_t deprecate
 	rdr_log_dbg(reader, D_IFD, "Activating card");
 	const struct s_cardreader *crdr_ops = reader->crdr;
 	if (!crdr_ops) return ERROR;
+#ifdef WITH_CARDLIST
+	bool identified = false;
+#endif
 	reader->current_baudrate = DEFAULT_BAUDRATE;
 	if(reader->atr[0] != 0 && !reader->ins7e11_fast_reset)
 	{
@@ -297,6 +300,14 @@ int32_t ICC_Async_Activate(struct s_reader *reader, ATR *atr, uint16_t deprecate
 	{
 		reader->crdr_flush = crdr_ops->flush; // Flush flag may be changed for each reader
 		call(crdr_ops->activate(reader, atr));
+#ifdef WITH_CARDLIST
+		// must come first, it can turn on cak7_mode
+		if(crdr_ops->skip_extra_atr_parsing)
+		{
+			cardlist_identify(reader);
+			identified = true;
+		}
+#endif
 		if(crdr_ops->skip_extra_atr_parsing
 #ifdef READER_NAGRA_MERLIN
 			&& reader->cak7_mode == 0
@@ -315,11 +326,8 @@ int32_t ICC_Async_Activate(struct s_reader *reader, ATR *atr, uint16_t deprecate
 	memcpy(reader->card_atr, atrarr, atr_size);
 	reader->card_atr_length = atr_size;
 #ifdef WITH_CARDLIST
-	memcpy(current.atr, cs_hexdump(1, atrarr, atr_size, tmp, sizeof(tmp)), atr_size * 3 - 1);
-	findatr(reader);
-	if ( current.found == 1 ) {
-		rdr_log(reader, "%s %s", current.providername, current.info);
-	}
+	if(!identified)
+		{ cardlist_identify(reader); }
 #endif
 	// Get ICC reader->convention
 	if(ATR_GetConvention(atr, &(reader->convention)) != ATR_OK)

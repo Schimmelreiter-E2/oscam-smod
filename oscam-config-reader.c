@@ -1628,7 +1628,6 @@ static int32_t free_reader_list(LLIST **list)
 
 static int32_t load_readerdb(LLIST **out_readers)
 {
-	tmp_conf = 0;
 	FILE *fp = open_config_file(cs_srvr);
 	if(!fp)
 	{

@@ -571,7 +571,6 @@ void account_set_defaults(struct s_auth *account)
 
 static int32_t load_userdb(struct s_auth **out_accounts)
 {
-	tmp_conf=0;
 	FILE *fp = open_config_file(cs_user);
 	if(!fp)
 	{
