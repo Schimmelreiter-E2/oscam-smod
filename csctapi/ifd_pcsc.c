@@ -4,6 +4,7 @@
 
 #include "atr.h"
 #include "../oscam-string.h"
+#include "../oscam-config-null.h"
 
 #if defined(__CYGWIN__)
 #define __reserved
@@ -48,6 +49,27 @@ struct pcsc_data
 	SCARDHANDLE  hCard;
 	DWORD        dwActiveProtocol;
 };
+
+/* Names of all PC/SC readers, each one terminated by \0, an empty name at the end.
+   The position in this list is the number to use as "device". The caller frees it. */
+char *pcsc_reader_names(void)
+{
+	SCARDCONTEXT hContext;
+	DWORD len = 0;
+	char *names = NULL;
+
+	memset(&hContext, 0, sizeof(hContext));
+	if(SCardEstablishContext(SCARD_SCOPE_SYSTEM, NULL, NULL, &hContext) != SCARD_S_SUCCESS)
+		{ return NULL; }
+
+	if(SCardListReaders(hContext, NULL, NULL, &len) == SCARD_S_SUCCESS && cs_malloc(&names, len + 1))
+	{
+		if(SCardListReaders(hContext, NULL, names, &len) != SCARD_S_SUCCESS)
+			{ NULLFREE(names); }
+	}
+	SCardReleaseContext(hContext);
+	return names;
+}
 
 static int32_t pcsc_init(struct s_reader *pcsc_reader)
 {

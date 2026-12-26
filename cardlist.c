@@ -547,4 +547,23 @@ void findatr(struct s_reader *reader) {
 	return;
 }
 
+#include "oscam-string.h"
+
+/* "current" is shared by all readers, and they start at the same time */
+static pthread_mutex_t current_lock = PTHREAD_MUTEX_INITIALIZER;
+
+void cardlist_identify(struct s_reader *reader)
+{
+	if(!reader->card_atr_length)
+		{ return; }
+
+	SAFE_MUTEX_LOCK(&current_lock);
+	memset(&current, 0, sizeof(current));
+	cs_hexdump(1, reader->card_atr, reader->card_atr_length, current.atr, sizeof(current.atr));
+	findatr(reader);
+	if(current.found == 1)
+		{ rdr_log(reader, "%s %s", current.providername, current.info); }
+	SAFE_MUTEX_UNLOCK(&current_lock);
+}
+
 #endif // WITH_CARDLIST
