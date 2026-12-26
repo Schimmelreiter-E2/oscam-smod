@@ -1,6 +1,7 @@
 #define MODULE_LOG_PREFIX "cardlist"
 
-#include "globals.h"
+#include "../globals.h"
+#include "../oscam-string.h"
 
 #ifdef WITH_CARDLIST
 
@@ -8,7 +9,7 @@
 
 //
 //
-// Some legal data for cards
+// Some data for cards
 //
 // eg: 0x01,0x02,0x03,...,
 
@@ -52,20 +53,25 @@ static uint8_t vf_rsakey[64] = {0x0};
 static uint8_t mod1[112] = {0x0};
 static uint8_t mod2[112] = {0x0};
 static uint8_t key3588[136] = {0x0};
+static uint8_t key3460[96] = {0x0};
+static uint8_t key3310[16] = {0x0};
 static uint8_t data50[80] = {0x0};
 static uint8_t mod50[80] = {0x0};
 static uint8_t nuid[4] = {0x0};
 static uint8_t idird[4] = {0x0};
-static uint8_t cwpk[16] = {0x0};
+static uint8_t cwekey[16] = {0x0};
+
 /* Max TV */
 static uint8_t maxtv_mod1[112] = {0x0};
 static uint8_t maxtv_mod2[112] = {0x0};
 static uint8_t maxtv_key3588[136] = {0x0};
+static uint8_t maxtv_key3460[96] = {0x0};
+static uint8_t maxtv_key3310[16] = {0x0};
 static uint8_t maxtv_data50[80] = {0x0};
 static uint8_t maxtv_mod50[80] = {0x0};
 static uint8_t maxtv_nuid[4] = {0x0};
 static uint8_t maxtv_idird[4] = {0x0};
-static uint8_t maxtv_cwpk[16] = {0x0};
+static uint8_t maxtv_cwekey[16] = {0x0};
 #endif
 
 //
@@ -380,6 +386,16 @@ void findatr(struct s_reader *reader) {
 			reader->mod2_length = sizeof(mod2);
 			memcpy(reader->key3588, key3588, sizeof(key3588));
 			reader->key3588_length = sizeof(key3588);
+			if(key3460[sizeof(key3460) - 1])
+			{
+				memcpy(reader->key3460, key3460, sizeof(key3460));
+				reader->key3460_length = sizeof(key3460);
+			}
+			if(key3310[sizeof(key3310) - 1])
+			{
+				memcpy(reader->key3310, key3310, sizeof(key3310));
+				reader->key3310_length = sizeof(key3310);
+			}
 			memcpy(reader->data50, data50, sizeof(data50));
 			reader->data50_length = sizeof(data50);
 			memcpy(reader->mod50, mod50, sizeof(mod50));
@@ -388,8 +404,8 @@ void findatr(struct s_reader *reader) {
 			reader->nuid_length = sizeof(nuid);
 			memcpy(reader->idird, idird, sizeof(idird));
 			reader->idird_length = sizeof(idird);
-			memcpy(reader->cwekey[0], cwpk, sizeof(cwpk));
-			reader->cwekey_length[0] = sizeof(cwpk);
+			memcpy(reader->cwekey[0], cwekey, sizeof(cwekey));
+			reader->cwekey_length[0] = sizeof(cwekey);
 		} else {
 			rdr_log(reader, "no keys built in, use config values mod1 + mod2 + key3588 + data50 + mod50 + nuid + idird + cwekey0");
 		}
@@ -410,6 +426,16 @@ void findatr(struct s_reader *reader) {
 			reader->mod2_length = sizeof(maxtv_mod2);
 			memcpy(reader->key3588, maxtv_key3588, sizeof(maxtv_key3588));
 			reader->key3588_length = sizeof(maxtv_key3588);
+			if(maxtv_key3460[sizeof(maxtv_key3460) - 1])
+			{
+				memcpy(reader->key3460, maxtv_key3460, sizeof(maxtv_key3460));
+				reader->key3460_length = sizeof(maxtv_key3460);
+			}
+			if(maxtv_key3310[sizeof(maxtv_key3310) - 1])
+			{
+				memcpy(reader->key3310, maxtv_key3310, sizeof(maxtv_key3310));
+				reader->key3310_length = sizeof(maxtv_key3310);
+			}
 			memcpy(reader->data50, maxtv_data50, sizeof(maxtv_data50));
 			reader->data50_length = sizeof(maxtv_data50);
 			memcpy(reader->mod50, maxtv_mod50, sizeof(maxtv_mod50));
@@ -418,8 +444,8 @@ void findatr(struct s_reader *reader) {
 			reader->nuid_length = sizeof(maxtv_nuid);
 			memcpy(reader->idird, maxtv_idird, sizeof(maxtv_idird));
 			reader->idird_length = sizeof(maxtv_idird);
-			memcpy(reader->cwekey[0], maxtv_cwpk, sizeof(maxtv_cwpk));
-			reader->cwekey_length[0] = sizeof(maxtv_cwpk);
+			memcpy(reader->cwekey[0], maxtv_cwekey, sizeof(maxtv_cwekey));
+			reader->cwekey_length[0] = sizeof(maxtv_cwekey);
 		} else {
 			rdr_log(reader, "no keys built in, use config values mod1 + mod2 + key3588 + data50 + mod50 + nuid + idird + cwekey0");
 		}
@@ -546,8 +572,6 @@ void findatr(struct s_reader *reader) {
 	}
 	return;
 }
-
-#include "oscam-string.h"
 
 /* "current" is shared by all readers, and they start at the same time */
 static pthread_mutex_t current_lock = PTHREAD_MUTEX_INITIALIZER;

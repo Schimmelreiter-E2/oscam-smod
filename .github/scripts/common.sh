@@ -6,7 +6,7 @@
 # so its archive is encrypted with the secret PACKAGE_PASSWORD.
 #
 # Nothing of the patch may get into the log: no command here prints it, and
-# cardlist.c is compiled with the compiler output hidden, because compiler
+# csctapi/cardlist.c is compiled with the compiler output hidden, because compiler
 # messages quote source lines.
 
 set -Eeuo pipefail
@@ -59,7 +59,7 @@ apply_cardlist_patch()
 	# try it first: a patch that fails half way leaves parts of itself in reject files
 	if ! patch -p1 -s --dry-run < "$patch_file" > /dev/null 2>&1; then
 		rm -f "$patch_file"
-		die "the card list patch doesn't apply to this source (cardlist.c: $(git ls-files --eol cardlist.c | tr -s ' \t' ' '))"
+		die "the card list patch doesn't apply to this source (csctapi/cardlist.c: $(git ls-files --eol csctapi/cardlist.c | tr -s ' \t' ' '))"
 	fi
 	patch -p1 -s --no-backup-if-mismatch < "$patch_file" > /dev/null 2>&1 || status=$?
 	rm -f "$patch_file"
@@ -74,18 +74,18 @@ make_variable()
 	make "$@" -pn 2> /dev/null | sed -n "s/^$name := //p" | head -n 1 || true
 }
 
-# compile_cardlist_quietly <make arguments>: in a private build, compiles cardlist.c for the
+# compile_cardlist_quietly <make arguments>: in a private build, compiles csctapi/cardlist.c for the
 # build these arguments describe, with the compiler output hidden. The build that follows
 # finds the object up to date.
 compile_cardlist_quietly()
 {
 	[ "$private" = 1 ] || return 0
-	echo "Compiling cardlist.c (compiler output hidden)"
+	echo "Compiling csctapi/cardlist.c (compiler output hidden)"
 	local objdir
 	objdir=$(make_variable OBJDIR "$@")
 	[ -n "$objdir" ] || die "can't find out the object directory"
-	mkdir -p "$objdir"
-	make "$@" "$objdir/cardlist.o" > /dev/null 2>&1 || die "cardlist.c doesn't compile with the patch"
+	mkdir -p "$objdir/csctapi"
+	make "$@" "$objdir/csctapi/cardlist.o" > /dev/null 2>&1 || die "csctapi/cardlist.c doesn't compile with the patch"
 }
 
 # pack_archive <archive> <directory>: packs the files of the directory into a 7z archive,

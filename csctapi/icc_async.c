@@ -14,7 +14,7 @@
 #include "../cscrypt/idea.h"
 #endif
 #ifdef WITH_CARDLIST
-#include "../cardlist.h"
+#include "cardlist.h"
 #endif
 
 #define OK 0
