@@ -372,7 +372,7 @@
 #define WIKI_URL				"https://git.streamboard.info/common/oscam/-/wikis"
 #define BOARD_URL				"https://github.com/Schimmelreiter-E2/oscam-smod/issues"
 #ifndef CS_VERSION
-#define CS_VERSION				"2.26.12-12091"
+#define CS_VERSION				"2.26.12-12092"
 #endif
 #ifndef CS_GIT_COMMIT
 #define CS_GIT_COMMIT			"a2b4c6d8"
