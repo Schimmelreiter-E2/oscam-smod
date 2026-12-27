@@ -1,0 +1,115 @@
+Subject: reader: try a first address that keeps failing less and less often
+
+A reader that had to move on from the first address of its server tries
+that address again with the first new connection it makes 5 minutes
+later. If the name of the server has an address where the server never
+answers, every such connection pays for it, with a connect timeout of
+3 seconds if the address swallows the connection. That is what happens
+when the name points to the router instead of the server: the IPv6
+address belongs to the router itself and only the IPv4 address is
+forwarded to the server, as with the MyFritz name of a Fritz!Box.
+
+The time until the next try now doubles every time the first address
+fails again when it gets its new chance, up to one day (ADDR_RETRY_MAX).
+It starts at 5 minutes again once the first address has worked.
+---
+ globals.h      |  3 +++
+ oscam-reader.c | 36 +++++++++++++++++++++++++++++++++---
+ 2 files changed, 36 insertions(+), 3 deletions(-)
+
+diff --git a/globals.h b/globals.h
+index e9856c20757e29ad441429b9f68407b4781bf5b4..ad7bd2743ac90c9bf3be4d54ee60c648e9799d65 100644
+--- a/globals.h
++++ b/globals.h
+@@ -1840,6 +1840,9 @@ struct s_reader										// contains device info, reader info and card info
+ 	int32_t			tcp_reconnect_delay;			// max tcp connection block delay
+ 	uint8_t			ipv4force;
+ 	time_t			addr_failed;					// time the reader had to move on to another address of the server
++	int32_t			addr_retry;						// seconds after that until the first address is tried again (0 = ADDR_RETRY_FIRST)
++	int8_t			addr_pos;						// position of the address in use among the addresses of the server (1 = first)
++	int8_t			addr_probe;						// the first address is being tried again
+ 	struct timeb	tcp_block_connect_till;			// time tcp connect ist blocked
+ 	int32_t			tcp_block_delay;				// incrementing block time
+ 	time_t			last_g;							// get (if last_s-last_g>tcp_rto - reconnect )
+diff --git a/oscam-reader.c b/oscam-reader.c
+index 60454aff227fb44c8c940270b3dbfb3d5d0f7de9..2971d972adae7619d74b511ef097e67393b61d3f 100644
+--- a/oscam-reader.c
++++ b/oscam-reader.c
+@@ -758,6 +758,14 @@ void casc_check_dcw(struct s_reader *reader, int32_t idx, int32_t rc, uint8_t *c
+ #define ADDR_RETRY_FIRST 300
+ #endif
+ 
++// If the first address fails again when it is tried again, the time until the next try doubles,
++// up to this. A server name can have an address where the server never answers (the IPv6
++// address of a router whose IPv4 address is forwarded to the server): trying it costs every
++// new connection a connect timeout.
++#ifndef ADDR_RETRY_MAX
++#define ADDR_RETRY_MAX 86400
++#endif
++
+ enum { ADDR_KEEP, ADDR_NEXT, ADDR_FIRST };
+ 
+ /*
+@@ -781,7 +789,17 @@ static int32_t host_resolve(struct s_reader *rdr, int32_t mode)
+ 	in_port_t port = SIN_GET_PORT(cl->udp_sa);
+ 
+ 	if(mode == ADDR_NEXT)
+-		{ rdr->addr_failed = time(NULL); }
++	{
++		rdr->addr_failed = time(NULL);
++		if(rdr->addr_pos <= 1) // it is the first address that failed
++		{
++			if(!rdr->addr_retry)
++				{ rdr->addr_retry = ADDR_RETRY_FIRST; }
++			else if(rdr->addr_probe) // and it failed again when it got its new chance
++				{ rdr->addr_retry = (rdr->addr_retry < ADDR_RETRY_MAX / 2) ? rdr->addr_retry * 2 : ADDR_RETRY_MAX; }
++		}
++	}
++	rdr->addr_probe = (mode == ADDR_FIRST);
+ 
+ 	// a reader keeps using the last known addresses of its server for as long as the name can't be resolved
+ 	int32_t flags = RESOLVE_KEEP | (mode == ADDR_NEXT ? RESOLVE_NEXT : 0) | (rdr->ipv4force ? RESOLVE_IPV4ONLY : 0);
+@@ -800,7 +818,10 @@ static int32_t host_resolve(struct s_reader *rdr, int32_t mode)
+ 
+ 	if(!IP_ISSET(cl->ip)) { return 0; }
+ 
+-	return pos ? pos : 1;
++	if(!pos) { pos = 1; }
++	rdr->addr_pos = pos;
++
++	return pos;
+ }
+ 
+ int32_t hostResolve(struct s_reader *rdr)
+@@ -814,6 +835,14 @@ int32_t hostResolveNext(struct s_reader *rdr)
+ 	return host_resolve(rdr, ADDR_NEXT);
+ }
+ 
++// The address in use works: the reader is connected to it or got an answer from it
++static void addr_works(struct s_reader *rdr)
++{
++	if(rdr->addr_pos <= 1) // the first address is fine (again)
++		{ rdr->addr_retry = 0; }
++	rdr->addr_probe = 0;
++}
++
+ void clear_block_delay(struct s_reader *rdr)
+ {
+ 	rdr->tcp_block_delay = 0;
+@@ -888,7 +917,7 @@ static int32_t tcp_connection_open(struct s_reader *rdr)
+ 	// A new connection normally sticks to the address that worked last. Some time after an
+ 	// address has failed, the first (preferred) address of the server gets a new chance.
+ 	int32_t mode = ADDR_KEEP;
+-	if(rdr->addr_failed && llabs(time(NULL) - rdr->addr_failed) >= ADDR_RETRY_FIRST)
++	if(rdr->addr_failed && llabs(time(NULL) - rdr->addr_failed) >= (rdr->addr_retry ? rdr->addr_retry : ADDR_RETRY_FIRST))
+ 	{
+ 		rdr->addr_failed = 0;
+ 		mode = ADDR_FIRST;
+@@ -1042,6 +1071,7 @@ static int32_t tcp_connection_open(struct s_reader *rdr)
+ 
+ 	setTCPTimeouts(client->udp_fd);
+ 	clear_block_delay(rdr);
++	addr_works(rdr);
+ 	client->last = client->login = time((time_t *)0);
+ 	client->last_caid = NO_CAID_VALUE;
+ 	client->last_provid = NO_PROVID_VALUE;

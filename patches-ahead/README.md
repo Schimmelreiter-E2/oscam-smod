@@ -26,13 +26,17 @@ still gives the tree, and that oscam-master with the first patch builds.
 | `0013-net-ipv4-on-ipv6-sockets` | fix: WebIF, stream relay and syslog did not take IPv4 on Windows and the BSDs |
 | `0014-time-remove-clockfix` | CLOCKFIX removed, it sets the system clock back to a wrong time |
 | `0015-net-tcp-user-timeout` | a dead connection is noticed after 20 instead of 60 seconds |
-| `0016-smod` | what makes it oscam-smod: version, what is built by default, default settings |
-| `0017-smod-repository` | README, licence, the builds on GitHub, scripts, sample recipes and configuration |
+| `0016-net-ipv6-build-without-ipv6` | fix: an oscam with IPv6 support on a system without IPv6 lost the addresses of its clients, and parts of it did not work |
+| `0017-reader-first-address-backoff` | a first address of a server that keeps failing is tried again less and less often |
+| `0018-reader-udp-address-answers` | fix: udp readers left an address that worked, and stayed long on one that did not answer |
+| `0019-smod` | what makes it oscam-smod: version, what is built by default, default settings |
+| `0020-smod-repository` | README, licence, the builds on GitHub, scripts, sample recipes and configuration |
 
-The branch `oscam-smod-family-cak7` has one more patch, `0018-family-cak7`: the Nagra CAK7 core of
-the family forum patch as of December 2022 and the few other things in which that branch differs.
+The branch `oscam-smod-family-cak7` has one more patch at the end, `family-cak7`: the Nagra CAK7
+core of the family forum patch as of December 2022 and the few other things in which that branch
+differs.
 
-`0008` to `0015` do not need the patches before them. Applied in this order they fit oscam-master
+`0008` to `0018` do not need the patches before them. Applied in this order they fit oscam-master
 as they are, except for two lines of `0014`: the lists of options in `config.sh` and `README.config`,
 which `0002` and `0003` extend. The text at the top of each patch says more about it.
 

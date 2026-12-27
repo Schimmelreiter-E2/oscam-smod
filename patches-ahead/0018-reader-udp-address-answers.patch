@@ -1,0 +1,264 @@
+Subject: reader: udp readers find the address that answers, and stay on it
+
+A camd35 udp reader (cs357x) only learns from missing answers that an
+address of its server does not work. It judged that by the time between
+its last request and the last answer:
+
+- After a pause longer than reconnecttimeout (30 s), two requests in a
+  row were enough: the answer to the first one had not arrived yet when
+  the second one was sent, and the reader moved on to the next address
+  although the one in use worked. If the server does not answer at that
+  next address, all requests were lost for 30 seconds and more.
+- A reader that started on an address where the server does not answer
+  lost all requests for reconnecttimeout before it tried the next one.
+
+Now the reader keeps track of since when a request has been waiting for
+an answer. An address that has not answered at all yet is given up
+after 5 seconds (ADDR_UDP_TRY), one that has answered before after
+reconnecttimeout as before. Once all addresses have been tried without
+an answer, the server is down rather than an address wrong, and every
+address gets reconnecttimeout again. The request that is about to be
+sent when the address changes goes to the new address instead of being
+dropped.
+
+With a server name whose first address does not answer and a request
+every 3 seconds: 2 requests lost after the start instead of 11, none
+after a pause instead of all of them.
+---
+ globals.h       |  3 +++
+ module-camd35.c | 48 ++++++++++++++++++++++----------------------
+ oscam-reader.c  | 84 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ oscam-reader.h  |  4 ++++
+ 4 files changed, 115 insertions(+), 24 deletions(-)
+
+diff --git a/globals.h b/globals.h
+index ad7bd2743ac90c9bf3be4d54ee60c648e9799d65..e0448003c4a46f627035900116c2b063d793e498 100644
+--- a/globals.h
++++ b/globals.h
+@@ -1843,6 +1843,9 @@ struct s_reader										// contains device info, reader info and card info
+ 	int32_t			addr_retry;						// seconds after that until the first address is tried again (0 = ADDR_RETRY_FIRST)
+ 	int8_t			addr_pos;						// position of the address in use among the addresses of the server (1 = first)
+ 	int8_t			addr_probe;						// the first address is being tried again
++	time_t			addr_wait;						// udp: since when a request has been waiting for an answer (0 = none is)
++	int8_t			addr_answered;					// udp: the address in use has answered
++	int8_t			addr_round;						// udp: all addresses were tried and none of them answered
+ 	struct timeb	tcp_block_connect_till;			// time tcp connect ist blocked
+ 	int32_t			tcp_block_delay;				// incrementing block time
+ 	time_t			last_g;							// get (if last_s-last_g>tcp_rto - reconnect )
+diff --git a/module-camd35.c b/module-camd35.c
+index 26c214e94f68633261f1dce5aa5db6a00d85dd1b..2ac5235872f398b29a97f326f2c703b97ec89700 100644
+--- a/module-camd35.c
++++ b/module-camd35.c
+@@ -104,6 +104,8 @@ static int32_t __camd35_send(struct s_client *cl, uint8_t *buf, int32_t buflen,
+ 		if(cl->reader && answer_awaited)
+ 		{
+ 			cl->reader->last_s = time(NULL);
++			if(cl->is_udp)
++				{ reader_addr_sent(cl->reader); }
+ 		}
+ 
+ 		if(cl->reader && !answer_awaited)
+@@ -785,6 +787,23 @@ int32_t camd35_tcp_connect(struct s_client *cl)
+ 				return 0;
+ 			}
+ 		}
++
++		// No answers: try the next address of the server. This also discovers the ip change of
++		// a server with a dynamic ip. The request that is about to be sent goes to the new address.
++		if(cl->reader->tcp_connected && reader_addr_silent(cl->reader))
++		{
++			IN_ADDR_T last_ip;
++			IP_ASSIGN(last_ip, cl->ip);
++
++			if(!hostResolveNext(cl->reader))
++			{
++				network_tcp_connection_close(cl->reader, "no ip");
++				return 0;
++			}
++
++			if(!IP_EQUAL(last_ip, cl->ip))
++				{ network_udp_address_change(cl->reader); }
++		}
+ 	}
+ 
+ 	if(!cl->reader->tcp_connected) // client not connected
+@@ -820,31 +839,11 @@ int32_t camd35_tcp_connect(struct s_client *cl)
+ 		return 0;
+ 	}
+ 
+-	// check if client reached timeout
+-	if(cl->reader->tcp_rto && (cl->reader->last_s - cl->reader->last_g > cl->reader->tcp_rto))
++	// check if client reached timeout: tcp on timeout disconnect reader (udp: see above)
++	if(!cl->is_udp && cl->reader->tcp_rto && (cl->reader->last_s - cl->reader->last_g > cl->reader->tcp_rto))
+ 	{
+-		if(!cl->is_udp) // tcp on timeout disconnect reader
+-		{
+-			network_tcp_connection_close(cl->reader, "rto");
+-			return 0;
+-		}
+-		else //udp check to discover ip change on dynamic ip servers
+-		{
+-			IN_ADDR_T last_ip;
+-			IP_ASSIGN(last_ip, cl->ip);
+-
+-			if(!hostResolveNext(cl->reader)) // no answers: try the next address of the server
+-			{
+-				network_tcp_connection_close(cl->reader, "no ip");
+-				return 0;
+-			}
+-
+-			if(!IP_EQUAL(last_ip, cl->ip))
+-			{
+-				network_tcp_connection_close(cl->reader, "ip change");
+-				return 0;
+-			}
+-		}
++		network_tcp_connection_close(cl->reader, "rto");
++		return 0;
+ 	}
+ 
+ 	return 1; // all ok
+@@ -1129,6 +1128,7 @@ static int32_t camd35_recv_chk(struct s_client *client, uint8_t *dcw, int32_t *r
+ 	struct s_reader *rdr = client->reader;
+ 
+ 	rdr->last_g = time(NULL); // last receive is now
++	reader_addr_answered(rdr);
+ 
+ 	// reading CMD05 Emm request and set serial
+ 	if(buf[0] == 0x05 && buf[1] == 111)
+diff --git a/oscam-reader.c b/oscam-reader.c
+index 2971d972adae7619d74b511ef097e67393b61d3f..1fc85c6f4a37d3cf2b664e2560b3c733a2847ea5 100644
+--- a/oscam-reader.c
++++ b/oscam-reader.c
+@@ -766,6 +766,11 @@ void casc_check_dcw(struct s_reader *reader, int32_t idx, int32_t rc, uint8_t *c
+ #define ADDR_RETRY_MAX 86400
+ #endif
+ 
++// seconds a udp reader waits for the first answer from an address before it tries the next one
++#ifndef ADDR_UDP_TRY
++#define ADDR_UDP_TRY 5
++#endif
++
+ enum { ADDR_KEEP, ADDR_NEXT, ADDR_FIRST };
+ 
+ /*
+@@ -814,11 +819,15 @@ static int32_t host_resolve(struct s_reader *rdr, int32_t mode)
+ 	if(!IP_EQUAL(cl->ip, last_ip))
+ 	{
+ 		cs_log("%s: %s ip=%s", rdr->device, txt[mode], cs_inet_ntoa(cl->ip));
++		rdr->addr_wait = 0; // this address has not been asked anything yet
++		rdr->addr_answered = 0;
+ 	}
+ 
+ 	if(!IP_ISSET(cl->ip)) { return 0; }
+ 
+ 	if(!pos) { pos = 1; }
++	if(mode == ADDR_NEXT && pos <= rdr->addr_pos) // through with all addresses
++		{ rdr->addr_round = 1; }
+ 	rdr->addr_pos = pos;
+ 
+ 	return pos;
+@@ -843,6 +852,57 @@ static void addr_works(struct s_reader *rdr)
+ 	rdr->addr_probe = 0;
+ }
+ 
++/*
++ * A reader without a connection (udp) only learns from missing answers that an address does
++ * not work. reader_addr_sent() is told about every request that needs an answer,
++ * reader_addr_answered() about every answer, and reader_addr_silent() says when it is time
++ * to try the next address: an address that has not answered at all yet gets ADDR_UDP_TRY
++ * seconds, one that has answered before gets reconnecttimeout. Once all addresses were tried
++ * without an answer, the server is down rather than an address wrong, and there is no hurry.
++ */
++void reader_addr_sent(struct s_reader *rdr)
++{
++	if(!rdr->addr_wait)
++		{ rdr->addr_wait = time(NULL); }
++}
++
++void reader_addr_answered(struct s_reader *rdr)
++{
++	rdr->addr_wait = 0;
++	rdr->addr_answered = 1;
++	rdr->addr_round = 0;
++	addr_works(rdr);
++}
++
++int32_t reader_addr_silent(struct s_reader *rdr)
++{
++	int32_t wait = rdr->tcp_rto;
++
++	if(!rdr->addr_wait)
++		{ return 0; }
++
++	if(rdr->addr_answered)
++	{
++		if(!wait) // no reconnecttimeout
++			{ return 0; }
++	}
++	else if(rdr->addr_round)
++	{
++		if(!wait)
++			{ wait = DEFAULT_TCP_RECONNECT_TIMEOUT; }
++	}
++	else if(!wait || wait > ADDR_UDP_TRY)
++	{
++		wait = ADDR_UDP_TRY;
++	}
++
++	if(llabs(time(NULL) - rdr->addr_wait) <= wait)
++		{ return 0; }
++
++	rdr->addr_wait = 0; // the next request starts a new wait
++	return 1;
++}
++
+ void clear_block_delay(struct s_reader *rdr)
+ {
+ 	rdr->tcp_block_delay = 0;
+@@ -1143,6 +1203,30 @@ void network_tcp_connection_close(struct s_reader *reader, char *reason)
+ #endif
+ }
+ 
++// The server of a reader without a connection (udp) is asked at another address from now on:
++// closes the socket, the next request opens one for the new address. The requests that wait
++// for an answer are kept, the one that is about to be sent is among them.
++void network_udp_address_change(struct s_reader *reader)
++{
++	struct s_client *cl = reader->client;
++	if(!cl) { return; }
++
++	if(cl->udp_fd)
++	{
++		rdr_log(reader, "disconnected: reason ip change");
++		close(cl->udp_fd);
++		cl->udp_fd = 0;
++		cl->pfd = 0;
++	}
++
++	reader->tcp_connected = 0;
++#ifdef CS_CACHEEX_AIO
++#if defined(MODULE_CAMD35) || defined(MODULE_CAMD35_TCP)
++	cl->c35_extmode = 0;
++#endif
++#endif
++}
++
+ int32_t casc_process_ecm(struct s_reader *reader, ECM_REQUEST *er)
+ {
+ 	int32_t rc, n, i, sflag, pending = 0;
+diff --git a/oscam-reader.h b/oscam-reader.h
+index 0b26c135dfa6a9f75b73e34cb454ba22d36ddbb9..6b24ca47f91c3b963349f4ccbb6ddfd5530e7a93 100644
+--- a/oscam-reader.h
++++ b/oscam-reader.h
+@@ -14,6 +14,10 @@ void cs_clear_entitlement(struct s_reader *rdr);
+ 
+ int32_t hostResolve(struct s_reader *reader);
+ int32_t hostResolveNext(struct s_reader *reader);
++void reader_addr_sent(struct s_reader *rdr);
++void reader_addr_answered(struct s_reader *rdr);
++int32_t reader_addr_silent(struct s_reader *rdr);
++void network_udp_address_change(struct s_reader *reader);
+ int32_t network_tcp_connection_open(struct s_reader *);
+ void network_tcp_connection_close(struct s_reader *, char *);
+ void clear_block_delay(struct s_reader *rdr);
