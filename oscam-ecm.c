@@ -2061,6 +2061,18 @@ void request_cw_from_readers(ECM_REQUEST *er, uint8_t stop_stage)
 
 			er->reader_requested++;
 
+#ifdef READER_JET
+			// smod: taken from NCam - the ECMs of DVN (Jet) all have the table id 0x50;
+			// with jet_fix_ecm a network reader gets them as 0x80 and 0x81 in turn
+			if(caid_is_dvn(er->caid) && er->ecm[0] != 0x80 && er->ecm[0] != 0x81 && ea->reader->jet_fix_ecm && is_network_reader(ea->reader))
+			{
+				static uint8_t last = 0;
+				last = (last == 0x80) ? 0x81 : 0x80;
+				cs_log_dbg(D_READER, "dvn jet, ecm head: %02x, new ecm head: %02x", er->ecm[0], last);
+				er->ecm[0] = last;
+			}
+#endif
+
 			write_ecm_request(ea->reader, er);
 
 			// set sent=1 only if reader is active/connected. If not, switch to next stage!
@@ -2856,7 +2868,7 @@ uint32_t get_subid(ECM_REQUEST *er)
 			break;
 
 		case 0x4A: // DRE-Crypt, Bulcrypt, Tongfang and others?
-			if(!caid_is_bulcrypt(er->caid) && !caid_is_dre(er->caid))
+			if(!caid_is_bulcrypt(er->caid) && !caid_is_dre(er->caid) && !caid_is_streamguard(er->caid))
 				{ id = b2i(2, er->ecm + 6); }
 			break;
 	}

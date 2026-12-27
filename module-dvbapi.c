@@ -2859,13 +2859,17 @@ int32_t dvbapi_start_descrambling(int32_t demux_id, int32_t pid, int8_t checked,
 			}
 
 			demux[demux_id].curindex = pid; // set current pid to the fresh started one
+			// smod: the ECMs of DVN (Jet) all have the table id 0x50. Taken from NCam, which has
+			// this in the branch for BISS and fake CAIDs above, where it can never apply.
+			uint8_t ecm_table = caid_is_dvn(demux[demux_id].ECMpids[pid].CAID) ? 0x50 : 0x80;
+			uint8_t ecm_mask = caid_is_dvn(demux[demux_id].ECMpids[pid].CAID) ? 0xFF : 0xF0;
 			dvbapi_start_filter(demux_id,
 						pid,
 						demux[demux_id].ECMpids[pid].ECM_PID,
 						demux[demux_id].ECMpids[pid].CAID,
 						demux[demux_id].ECMpids[pid].PROVID,
-						0x80,
-						0xF0,
+						ecm_table,
+						ecm_mask,
 						3000,
 						TYPE_ECM);
 
@@ -5787,7 +5791,7 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
 				return;
 			}
 
-			if(!(buffer[0] == 0x80 || buffer[0] == 0x81))
+			if(!(buffer[0] == 0x80 || buffer[0] == 0x81 || (caid_is_dvn(curpid->CAID) && buffer[0] == 0x50)))
 			{
 				cs_log_dbg(D_DVBAPI, "Received an ECM with invalid ecmtable ID %02X -> ignoring!", buffer[0]);
 				curpid->tries--;
@@ -5813,7 +5817,7 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
 			}
 #endif
 			// wait for odd / even ecm change (only not for irdeto!)
-			if((curpid->table == buffer[0] && !caid_is_irdeto(curpid->CAID)) || pvu_skip)
+			if((curpid->table == buffer[0] && !caid_is_irdeto(curpid->CAID) && !caid_is_dvn(curpid->CAID)) || pvu_skip)
 			{
 				if(!(er = get_ecmtask()))
 				{
@@ -5949,7 +5953,8 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
 
 		// check for matching chid (unique ecm part in case of non-irdeto cas)
 		// plus added fix for seca2 monthly changing fakechid
-		if((curpid->CHID < 0x10000) && !((chid == curpid->CHID) || ((curpid->CAID >> 8 == 0x01) && (chid & 0xF0FF) == (curpid->CHID & 0xF0FF))))
+		if((curpid->CHID < 0x10000) && !((chid == curpid->CHID) || ((curpid->CAID >> 8 == 0x01) && (chid & 0xF0FF) == (curpid->CHID & 0xF0FF))
+				|| caid_is_dvn(curpid->CAID) || caid_is_streamguard(curpid->CAID))) // smod: DVN and Streamguard taken from NCam
 		{
 			if(caid_is_irdeto(curpid->CAID))
 			{
@@ -8513,7 +8518,14 @@ int32_t dvbapi_set_section_filter(int32_t demux_id, ECM_REQUEST *er, int32_t n)
 		ecmfilter = 0x80; // current processed ecm is odd, next will be filtered for even
 	}
 
-	if(curpid->table != 0) // cycle ecmtype from odd to even or even to odd
+	if(caid_is_dvn(er->caid)) // smod: the ECMs of DVN (Jet) all have the table id 0x50 (taken from NCam)
+	{
+		filter[0] = 0x50;
+		mask[0] = 0xFF;
+		cs_log_dbg(D_DVBAPI, "Demuxer %d Filter %d set ecmtable to EVEN+ODD (CAID %04X PROVID %06X FD %d)",
+			demux_id, n + 1, curpid->CAID, curpid->PROVID, fd);
+	}
+	else if(curpid->table != 0) // cycle ecmtype from odd to even or even to odd
 	{
 		filter[0] = ecmfilter; // only accept new ecms (if previous odd, filter for even and vice versa)
 		mask[0] = 0xFF;
