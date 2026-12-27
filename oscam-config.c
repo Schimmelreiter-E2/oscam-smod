@@ -29,16 +29,13 @@ extern char cs_confdir[];
 
 char *get_config_filename(char *dest, size_t destlen, const char *filename)
 {
-	if (filename == (char*)"CCcam.cfg") {
-		if (cfg.cc_cfgfile) {
-			// Path to CCcam.cfg already configured
-			snprintf(dest, destlen, "%s", cfg.cc_cfgfile);
-		} else {
-			// Path to CCcam.cfg not configured, use CCcam.cfg in oscam config dir
-			snprintf(dest, destlen, "%s%s", cs_confdir, "CCcam.cfg");
-			// TODO: Set cfg.cc_cfgfile = cs_confdir+CCcam.cfg
-		}
-	} else {
+	if(filename && !strcmp(filename, "CCcam.cfg") && cfg.cc_cfgfile)
+	{
+		// smod: the CCcam.cfg that is read is the one set with cccfgfile
+		snprintf(dest, destlen, "%s", cfg.cc_cfgfile);
+	}
+	else
+	{
 		// cs_confdir is always terminated with /
 		snprintf(dest, destlen, "%s%s", cs_confdir, filename);
 	}
@@ -1522,285 +1519,193 @@ struct ecmtw get_twin(ECM_REQUEST *er)
 }
 #endif
 
-int32_t chk_cccam_cfg_F_more(char *line,struct s_auth * account)
+// smod: readers from the C:, N:, L: and R: lines of a CCcam.cfg (originally taken from NCam)
+static bool cccamcfg_label_in_use(LLIST *readers, const char *label)
 {
-	int32_t p1=0,off=0,no=0,cno=0,dno=0,reshare=0;
-	char *p=NULL,*sline=NULL,*p2=NULL,*p3=NULL;
-	char *optr=NULL,*iptr=NULL;
-	for(p=line;*p;p++){
-		if(*p=='{'){
-			p1=1;
-			sline=p+1;
-			off=0;
-			continue;
-		}
-
-		if(*p=='}' && p1==1){
-			sline[off]='\0';
-//			cs_debug_mask(D_TRACE,"parase CCcam.cfg F line:part{%s}",sline);
-			p1=0;
-			no++;
-			cno=0;
-			while((p2=strtok_r(sline,",",&optr))){
-				dno=0;
-				uint16_t fcaid=0,srvid=0;
-				uint32_t provid=0;
-//				cs_debug_mask(D_TRACE,"CHILD:%s",p2);
-				while((p3=strtok_r(p2,":",&iptr))){
-					if(!dno){
-						fcaid=(uint16_t)a2i(p3,4);
-						account->ftab.filts[dno].caid=fcaid;
-					}
-					if(dno==1){
-						provid=(uint32_t)a2i(p3,6);
-						account->ftab.filts[dno].prids[account->ftab.filts[dno].nprids]=provid;
-						account->ftab.filts[dno].nprids++;
-					}
-					if(dno==2){
-#ifdef MODULE_CCCSHARE
-						if(!cno && !(account->cccreshare)){
-							sscanf(p3,"%d",&reshare);
-							account->cccreshare=(int32_t)reshare;
-						}
-#endif
-						if(cno==1){
-							srvid=(uint16_t)a2i(p3,4);
-
-							struct s_sidtab *sp,*sidtab=cfg.sidtab;
-							uint32_t sppos=0;
-							for(sp=cfg.sidtab;sp;sp=sp->next,sppos++){
-								uint32_t j,found;
-
-								sidtab=sp;
-								for(j=0,found=0;!found && j<sp->num_caid;j++)
-									if(sp->caid[j]==fcaid)
-										found=1;
-								if(!found)continue;
-
-								for(j=0,found=0;!found && j<sp->num_provid;j++)
-									if(sp->provid[j]==provid)
-										found=1;
-								if(!found)continue;
-
-								for(j=0,found=0;!found && j<sp->num_srvid;j++)
-									if(sp->srvid[j]==srvid)
-										found=1;
-								if(!found)continue;
-
-							}
-							if(sp){
-								account->sidtabs.ok |= (1<<sppos);
-								continue;
-							}
-
-							if (!cs_malloc(&sp, sizeof(struct s_sidtab)) || !sp)continue;
-							if (sidtab)
-								sidtab->next=sp;
-							else
-								cfg.sidtab=sp;
-							sppos++;
-							memset(sp, 0, sizeof(struct s_sidtab));
-							snprintf(sp->label, sizeof(sp->label),"%04x_%06X_%04X",fcaid,provid,srvid);
-							char scaid[5],sprovid[7],ssrvid[5];
-							snprintf(scaid,sizeof(scaid),"%04X",fcaid);
-							snprintf(sprovid,sizeof(sprovid),"%04X",provid);
-							snprintf(scaid,sizeof(scaid),"%04X",provid);
-
-							chk_sidtab("caid",scaid, sp);
-							chk_sidtab("provid",sprovid,sp);
-							chk_sidtab("caid",ssrvid, sp);
-							account->sidtabs.ok |= (1<<sppos);
-						}
-					}
-					dno++;
-					p2=NULL;
-				}
-				cno++;
-				sline=NULL;
-			}
-			continue;
-		}
-		off++;
+	LL_ITER itr = ll_iter_create(readers);
+	struct s_reader *rdr;
+	while((rdr = ll_iter_next(&itr)))
+	{
+		if(!strcmp(rdr->label, label))
+			{ return true; }
 	}
-	return 0;
+	return false;
 }
 
-/* smod: list that CCcam.cfg readers are added to while the readerdb is (re)loaded */
-LLIST *cccamcfg_reader_list = NULL;
-
-void * read_cccamcfg(int32_t mode)
+void read_cccamcfg(LLIST *readers)
 {
-	struct s_auth *authptr = NULL;
 	FILE *fp;
-	char token[MAXLINESIZE];
-	char line[MAXLINESIZE];
-	char host[256],uname[128],upass[128],uhops[128],uemu[128],uemm[128];
-	char typ;
-	static int32_t readed_cccamcfg=0;
-	int32_t port,ret;
-	int32_t rcaid,prid;
+	char *token;
+	char host[256], uname[128], upass[128], emus[8], tmp[64];
+	int32_t count = 0;
 
-	if(!readed_cccamcfg)
-		cs_log("load CCcam config file: %s", cfg.cc_cfgfile);
+	if(!cfg.cc_cfgfile || !readers)
+		{ return; }
 
-	if(!cfg.cc_cfgfile || (mode != CCCAMCFGREADER && mode != CCCAMCFGUSER))
-		return NULL;
-
-	readed_cccamcfg=1;
-
-	if(!(fp=fopen(cfg.cc_cfgfile,"r"))){
-		cs_log("can't open file \"%s\" (errno=%d)\n", cfg.cc_cfgfile, errno);
-		return NULL;
+	if(!(fp = fopen(cfg.cc_cfgfile, "r")))
+	{
+		cs_log("can't open CCcam config file \"%s\" (errno=%d)", cfg.cc_cfgfile, errno);
+		return;
 	}
 
-	struct s_auth *account=NULL;
-	struct s_reader *rdr;
+	if(!cs_malloc(&token, MAXLINESIZE))
+	{
+		fclose(fp);
+		return;
+	}
 
-	while (fgets(token,sizeof(token),fp)) {
-		void *ptr;
-		char *p=strchr(token,'#');
+	while(fgets(token, MAXLINESIZE, fp))
+	{
+		char *p = strchr(token, '#');
 		if(p)
-			*p='\0';
-		strncpy(line,trim(token),MAXLINESIZE-1);
-		if(!line[0])continue;
-		if((line[0] == 'N' || line[0] == 'C' || line[0] == 'L' || line[0] == 'R' ) && line[1] == ':' && (mode == CCCAMCFGREADER)){
+			{ *p = '\0'; }
+		char *line = trim(token);
+		if(!line[0] || line[1] != ':')
+			{ continue; }
 
-			int32_t paracount=0;
-			char * proto=0;
-			ret=0;
-			unsigned int ncd_key[14];
-			memset(ncd_key, 0, sizeof(ncd_key));
-#if defined(MODULE_NEWCAMD) || defined(MODULE_CAMD35) || defined(MODULE_RADEGAST)
-			int32_t reshare=-1;
-#endif
-			switch(line[0]){
-				case 'N':
-#ifdef MODULE_NEWCAMD
-					//proto = "newcamd|newcamd524|newcamd525|mgcamd|cccam";
-					proto = "newcamd";
-					ret=sscanf(line,"%c:%s%d%s%s%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%02X%d",&typ,host,&port,uname,upass,
-						&ncd_key[0], &ncd_key[1], &ncd_key[2], &ncd_key[3],&ncd_key[4],
-						&ncd_key[5], &ncd_key[6], &ncd_key[7], &ncd_key[8],&ncd_key[9],
-						&ncd_key[10],&ncd_key[11],&ncd_key[12],&ncd_key[13],&reshare);
-					paracount=5;
-#endif
-					break;
-				case 'C':
+		const char *proto = NULL;
+		int32_t port = 0, ret = 0, paracount = 0, reshare = -1;
+		uint32_t u_caid = 0, u_prid = 0;
+		unsigned int ncd_key[14];
+		memset(ncd_key, 0, sizeof(ncd_key));
+		host[0] = uname[0] = upass[0] = emus[0] = '\0';
+
+		switch(line[0])
+		{
+			case 'C': // C: <host> <port> <user> <password> [<wantemus>]
 #ifdef MODULE_CCCAM
-					proto = "cccam";
-					ret=sscanf(line,"%c:%s%d%s%s",&typ,host,&port,uname,upass);
-					paracount=5;
+				proto = "cccam";
+				ret = sscanf(line + 2, "%255s %d %127s %127s %7s", host, &port, uname, upass, emus);
+				paracount = 4;
 #endif
-					break;
-				case 'L':
+				break;
+
+			case 'N': // N: <host> <port> <user> <password> <14 bytes des key> [<reshare>]
+#ifdef MODULE_NEWCAMD
+				proto = "newcamd";
+				ret = sscanf(line + 2, "%255s %d %127s %127s %2X %2X %2X %2X %2X %2X %2X %2X %2X %2X %2X %2X %2X %2X %d",
+							host, &port, uname, upass,
+							&ncd_key[0], &ncd_key[1], &ncd_key[2], &ncd_key[3], &ncd_key[4],
+							&ncd_key[5], &ncd_key[6], &ncd_key[7], &ncd_key[8], &ncd_key[9],
+							&ncd_key[10], &ncd_key[11], &ncd_key[12], &ncd_key[13], &reshare);
+				paracount = 4;
+#endif
+				break;
+
+			case 'L': // L: <host> <port> <user> <password> <caid> <ident> [<reshare>]
 #ifdef MODULE_CAMD35
-					proto = "camd35";
-					ret=sscanf(line,"%c:%s%d%s%s%x%x%d",&typ,host,&port,uname,upass,&rcaid,&prid,&reshare);
-					paracount=5;
+				proto = "camd35";
+				ret = sscanf(line + 2, "%255s %d %127s %127s %x %x %d", host, &port, uname, upass, &u_caid, &u_prid, &reshare);
+				paracount = 4;
 #endif
-					break;
-				case 'R':
+				break;
+
+			case 'R': // R: <host> <port> <caid> <ident> [<reshare>]
 #ifdef MODULE_RADEGAST
-					proto = "radegast";
-					ret=sscanf(line,"%c:%s%d%x%x%d",&typ,host,&port,&rcaid,&prid,&reshare);
-					paracount=3;
+				proto = "radegast";
+				ret = sscanf(line + 2, "%255s %d %x %x %d", host, &port, &u_caid, &u_prid, &reshare);
+				paracount = 2;
 #endif
-					break;
+				break;
+		}
+
+		if(!proto || ret < paracount || port <= 0 || port > 65535)
+			{ continue; }
+
+		// the same server and account only once
+		int32_t found = 0;
+		LL_ITER itr = ll_iter_create(readers);
+		struct s_reader *prdr;
+		while((prdr = ll_iter_next(&itr)))
+		{
+			if(strcasecmp(prdr->device, host) == 0 && prdr->r_port == port
+				&& strcmp(prdr->r_usr, uname) == 0 && strcmp(prdr->r_pwd, upass) == 0)
+			{
+				found = 1;
+				break;
 			}
+		}
+		if(found)
+			{ continue; }
 
-			if(!proto || ret < paracount)continue;
+		struct s_reader *rdr;
+		if(!cs_malloc(&rdr, sizeof(struct s_reader)))
+			{ continue; }
 
-			int32_t found=0;
-			LLIST *reader_list = cccamcfg_reader_list ? cccamcfg_reader_list : configured_readers;
-			LL_ITER itr = ll_iter_create(reader_list);
-			struct s_reader *prdr=NULL;
-			while((prdr = ll_iter_next(&itr))){
-				if( strcasecmp(prdr->device,host) == 0 && prdr->r_port == port &&
-				    strcmp(prdr->r_usr,uname) == 0  && strcmp(prdr->r_pwd,upass) == 0 &&
-				    host[0] && port && uname[0] && upass[0] ){
-					found=1;
-					break;
-				}
-			}
-			if(found)
-				continue;
+		reader_set_defaults(rdr);
+		snprintf(tmp, sizeof(tmp), "%s", proto);
+		chk_reader("protocol", tmp, rdr);
+		cs_strncpy(rdr->device, host, sizeof(rdr->device));
+		rdr->r_port = port;
+		cs_strncpy(rdr->r_usr, uname, sizeof(rdr->r_usr));
+		cs_strncpy(rdr->r_pwd, upass, sizeof(rdr->r_pwd));
 
-			if(!cs_malloc(&rdr,sizeof(struct s_reader)))
-				continue;
+		// label: <host>_<port>; a second account on the same server gets the user name appended
+		snprintf(rdr->label, sizeof(rdr->label), "%.50s_%d", host, port);
+		if(cccamcfg_label_in_use(readers, rdr->label))
+		{
+			snprintf(rdr->label, sizeof(rdr->label), "%.30s_%d_%.20s", host, port, uname);
+			int32_t n;
+			for(n = 2; n < 100 && cccamcfg_label_in_use(readers, rdr->label); n++)
+				{ snprintf(rdr->label, sizeof(rdr->label), "%.40s_%d_%d", host, port, n); }
+		}
 
-			memset(rdr, 0, sizeof(struct s_reader));
+		rdr->grp = 1;
+		rdr->from_cccam_cfg = 1;
 
-			reader_set_defaults(rdr);
+		switch(line[0])
+		{
+			case 'C':
+#ifdef MODULE_CCCAM
+				if(strcasecmp(emus, "yes") == 0)
+					{ rdr->cc_want_emu = 1; }
+				rdr->cc_keepalive = 1; // CCcam keeps the connections of its C: lines open
+#endif
+				break;
 
-			chk_reader("protocol", proto, rdr);
-			cs_strncpy(rdr->device,host,sizeof(rdr->device));
-			rdr->r_port = port;
-			cs_strncpy(rdr->r_usr,uname,sizeof(rdr->r_usr));
-			cs_strncpy(rdr->r_pwd,upass,sizeof(rdr->r_pwd));
-			snprintf(token,sizeof(token),"%s_%d",host,port);
-			cs_strncpy(rdr->label,token,sizeof(rdr->label));
-			rdr->grp = 1;
-			rdr->from_cccam_cfg = 1;
-
-			// for newcamd.
-			if(line[0] == 'N'){
-				if(ret >= 19){
-					int i;
-					char sncd_key[(sizeof(ncd_key)/sizeof(unsigned int)) * 2 + 1];
-					memset(sncd_key, 0, sizeof(sncd_key));
-					for(i = 0; i < (int)(sizeof(ncd_key)/sizeof(unsigned int)); i++)
-						snprintf(sncd_key + 2 * i, sizeof(sncd_key) - 2 * i, "%02x", ncd_key[i]);
+			case 'N':
+#ifdef MODULE_NEWCAMD
+				if(ret >= 18)
+				{
+					int32_t i;
+					char sncd_key[sizeof(ncd_key) / sizeof(ncd_key[0]) * 2 + 1];
+					for(i = 0; i < (int32_t)(sizeof(ncd_key) / sizeof(ncd_key[0])); i++)
+						{ snprintf(sncd_key + 2 * i, sizeof(sncd_key) - 2 * i, "%02x", ncd_key[i] & 0xFF); }
 					chk_reader("key", sncd_key, rdr);
 				}
-				char connectoninit[2] = "1";
-				chk_reader("connectoninit", connectoninit, rdr);
-			}
+				snprintf(tmp, sizeof(tmp), "1");
+				chk_reader("connectoninit", tmp, rdr);
+#endif
+				break;
 
-			ll_append(reader_list, rdr);
-			cs_debug_mask(D_READER,"Add reader device=%s,%d (typ:0x%X, protocol=%s) from CCcam.cfg",rdr->device, rdr->r_port, rdr->typ, proto);
-		}
-		else if (line[0]=='F' && line[1]==':' && mode==CCCAMCFGUSER){
-			ret=sscanf(line,"F:%126s%126s%126s%126s%126s",uname,upass,uhops,uemu,uemm);
-			if(ret<2)continue;
-			if(ret<5)cs_strncpy(uemm,"1",sizeof(uemm));
-			if(ret<4)cs_strncpy(uemu,"1",sizeof(uemu));
-			if(ret<3)cs_strncpy(uhops,"10",sizeof(uhops));
-
-			//cs_log("Read Line:%s",line);
-			int32_t found=0;
-			struct s_auth *pusr=NULL;
-			for(pusr=authptr;pusr;pusr=pusr->next){
-				if(!strcmp(pusr->usr,uname)){
-					found=1;
-					break;
+			case 'L':
+			case 'R':
+				if(u_caid)
+				{
+					snprintf(tmp, sizeof(tmp), "%04X", u_caid & 0xFFFF);
+					chk_caidtab(tmp, &rdr->ctab);
+					if(u_prid)
+					{
+						snprintf(tmp, sizeof(tmp), "%04X:%06X", u_caid & 0xFFFF, u_prid & 0xFFFFFF);
+						chk_ftab(tmp, &rdr->ftab);
+					}
 				}
-			}
-			if(found)
-				continue;
-
-			if(!cs_malloc(&ptr, sizeof(struct s_auth))) return (void *)authptr;
-			if (account)
-				account->next = ptr;
-			else
-				authptr = ptr;
-
-			account = ptr;
-			account_set_defaults(account);
-
-			chk_account("user",uname,account);
-			chk_account("pwd",upass,account);
-			chk_account("cccmaxhops",uhops,account);
-			chk_account("au",uemu,account);
-			chk_cccam_cfg_F_more(line,account);
-			cs_debug_mask(D_TRACE,"Add usr: %s from CCcam.cfg",account->usr);
-
+				break;
 		}
-	}
-	fclose(fp);
-	if(mode == CCCAMCFGREADER)
-		return (void *)configured_readers;
-	else if(mode == CCCAMCFGUSER)
-		return (void *)authptr;
 
-	return NULL;
+#ifdef MODULE_CCCAM
+		if(reshare >= 0 && reshare < 128)
+			{ rdr->cc_reshare = reshare; }
+#else
+		(void)reshare;
+#endif
+
+		ll_append(readers, rdr);
+		count++;
+		cs_log_dbg(D_READER, "Add reader %s device=%s,%d (protocol=%s) from CCcam.cfg", rdr->label, rdr->device, rdr->r_port, proto);
+	}
+
+	fclose(fp);
+	NULLFREE(token);
+	cs_log("%d reader(s) loaded from CCcam config file %s", count, cfg.cc_cfgfile);
 }

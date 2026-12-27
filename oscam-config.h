@@ -76,7 +76,6 @@ enum ftab_fn
 };
 
 void ftab_fn(const char *token, char *value, void *setting, long ftab_type, FILE *f);
-extern LLIST *cccamcfg_reader_list;
-void * read_cccamcfg(int32_t mode);
+void read_cccamcfg(LLIST *readers);
 
 #endif

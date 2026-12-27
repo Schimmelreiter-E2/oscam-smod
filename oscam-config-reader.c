@@ -1655,11 +1655,7 @@ static int32_t load_readerdb(LLIST **out_readers)
 	}
 
 	if(cfg.cc_cfgfile) // smod: readers from CCcam.cfg
-	{
-		cccamcfg_reader_list = readers;
-		read_cccamcfg(CCCAMCFGREADER);
-		cccamcfg_reader_list = NULL;
-	}
+		{ read_cccamcfg(readers); }
 
 	struct s_reader *rdr;
 	if(!cs_malloc(&rdr, sizeof(struct s_reader)))
@@ -1819,7 +1815,7 @@ int32_t write_server(void)
 	LL_ITER itr = ll_iter_create(configured_readers);
 	while((rdr = ll_iter_next(&itr)))
 	{
-		if(rdr->label[0])
+		if(rdr->label[0] && !rdr->from_cccam_cfg) // smod: readers from CCcam.cfg are read from there on every start
 		{
 			fprintf(f, "[reader]\n");
 			config_list_apply_fixups(reader_opts, rdr);
