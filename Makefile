@@ -8,7 +8,7 @@ VER        := $(shell ./config.sh --oscam-version)
 GIT_SHA    := $(shell ./config.sh --oscam-commit)
 BUILD_DATE := $(shell date +"%d.%m.%Y %T")
 SMOD_REV   := $(shell ./config.sh --oscam-revision | cut -d "+" -f1-3)
-TRUNK_REV  := $(shell ./config.sh --oscam-revision | cut -d "+" -f4 | sed -e "s/svn//")
+OSCAM_REV  := $(shell ./config.sh --oscam-revision | cut -d "+" -f4 | sed -e "s/svn//")
 
 uname_S := $(shell sh -c 'uname -s 2>/dev/null || echo not')
 
@@ -59,7 +59,7 @@ override STD_LIBS := $(LIB_PTHREAD) $(LIB_DL)
 override STD_DEFS := -D'CS_VERSION="$(VER)"'
 override STD_DEFS += -D'CS_GIT_COMMIT="$(GIT_SHA)"'
 override STD_DEFS += -D'CS_BUILD_DATE="$(BUILD_DATE)"'
-override STD_DEFS += -D'CS_SVN_VERSION="$(TRUNK_REV)"'
+override STD_DEFS += -D'CS_SVN_VERSION="$(OSCAM_REV)"'
 override STD_DEFS += -D'CS_SMOD_VERSION="$(SMOD_REV)"'
 override STD_DEFS += -D'CS_SMOD_VERSION_HASH="$(shell ./config.sh --oscam-revision | cut -d "+" -f3)"'
 override STD_DEFS += -D'CS_CONFDIR="$(CONF_DIR)"'
