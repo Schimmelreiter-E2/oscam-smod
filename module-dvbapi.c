@@ -5361,12 +5361,10 @@ int32_t dvbapi_net_init_listenfd(void)
 	int32_t listenfd;
 	struct SOCKADDR servaddr;
 
-	memset(&servaddr, 0, sizeof(servaddr));
-	SIN_GET_FAMILY(servaddr) = DEFAULT_AF;
-	SIN_GET_ADDR(servaddr) = cfg.dvbapi_srvip;
-	SIN_GET_PORT(servaddr) = htons((uint16_t)dvbapi_listenport_active);
+	// an IPv4 socket and address on a system without IPv6
+	socklen_t servaddr_len = cs_sockaddr(&servaddr, &cfg.dvbapi_srvip, (uint16_t)dvbapi_listenport_active);
 
-	if((listenfd = socket(DEFAULT_AF, SOCK_STREAM, 0)) < 0)
+	if((listenfd = cs_socket(SOCK_STREAM, 0)) < 0)
 	{
 		return 0;
 	}
@@ -5385,7 +5383,7 @@ int32_t dvbapi_net_init_listenfd(void)
 	setsockopt(listenfd, SOL_SOCKET, SO_REUSEADDR, (void *)&opt, sizeof(opt));
 	set_so_reuseport(listenfd);
 
-	if(bind_with_wait(listenfd, (struct sockaddr *)&servaddr, sizeof(servaddr), "dvbapi") < 0)
+	if(bind_with_wait(listenfd, (struct sockaddr *)&servaddr, servaddr_len, "dvbapi") < 0)
 	{
 		int saved_errno = errno;
 		close(listenfd);

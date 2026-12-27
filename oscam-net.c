@@ -370,7 +370,7 @@ static int32_t cs_resolve_all(const char *hostname, struct resolved_addr *list, 
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_protocol = IPPROTO_TCP;
 #ifdef IPV6SUPPORT
-	hints.ai_family = AF_UNSPEC;
+	hints.ai_family = cs_ipv6_available() ? AF_UNSPEC : AF_INET; // no IPv6 addresses where they can't be used
 #else
 	hints.ai_family = AF_INET;
 #endif
@@ -843,12 +843,13 @@ int32_t accept_connection(struct s_module *module, int8_t module_idx, int8_t por
 		if((n = recvfrom(port->fd, buf + 3, 1024 - 3, 0, (struct sockaddr *)&cad, (socklen_t *)&scad)) > 0)
 		{
 			uint16_t rl;
-			cl = find_client_by_ip(SIN_GET_ADDR(cad), ntohs(SIN_GET_PORT(cad)));
+			IN_ADDR_T ip = cs_sockaddr_ip(&cad); // the port can be an IPv4 socket (system without IPv6)
+			cl = find_client_by_ip(ip, ntohs(SIN_GET_PORT(cad)));
 			rl = n;
 			buf[0] = 'U';
 			memcpy(buf + 1, &rl, 2);
 
-			if(cs_check_violation(SIN_GET_ADDR(cad), port->s_port))
+			if(cs_check_violation(ip, port->s_port))
 			{
 				NULLFREE(buf);
 				return 0;
@@ -856,12 +857,12 @@ int32_t accept_connection(struct s_module *module, int8_t module_idx, int8_t por
 
 			cs_log_dbg(D_TRACE, "got %d bytes on port %d from ip %s:%d client %s",
 							n, port->s_port,
-							cs_inet_ntoa(SIN_GET_ADDR(cad)), SIN_GET_PORT(cad),
+							cs_inet_ntoa(ip), SIN_GET_PORT(cad),
 							username(cl));
 
 			if(!cl)
 			{
-				cl = create_client(SIN_GET_ADDR(cad));
+				cl = create_client(ip);
 				if(!cl) { return 0; }
 
 				cl->module_idx = module_idx;
@@ -885,14 +886,15 @@ int32_t accept_connection(struct s_module *module, int8_t module_idx, int8_t por
 		int32_t pfd3;
 		if((pfd3 = accept(port->fd, (struct sockaddr *)&cad, (socklen_t *)&scad)) > 0)
 		{
+			IN_ADDR_T ip = cs_sockaddr_ip(&cad); // the port can be an IPv4 socket (system without IPv6)
 
-			if(cs_check_violation(SIN_GET_ADDR(cad), port->s_port))
+			if(cs_check_violation(ip, port->s_port))
 			{
 				close(pfd3);
 				return 0;
 			}
 
-			cl = create_client(SIN_GET_ADDR(cad));
+			cl = create_client(ip);
 			if(cl == NULL)
 			{
 				close(pfd3);
@@ -941,6 +943,88 @@ int32_t set_socket_dualstack(int32_t fd)
 #else
 	(void)fd;
 	return 0;
+#endif
+}
+
+#ifdef IPV6SUPPORT
+/*
+ * An oscam with IPv6 support uses IPv6 sockets, which take IPv4 too, as v4-mapped addresses.
+ * A system can be without IPv6 altogether (a kernel built without it or started with
+ * ipv6.disable=1). There oscam has to use IPv4 sockets: cs_socket() makes the socket that
+ * fits, cs_sockaddr() and cs_sockaddr_ip() convert between its addresses and the v4-mapped
+ * ones oscam works with.
+ */
+bool cs_ipv6_available(void)
+{
+	static int8_t available = -1;
+
+	if(available < 0)
+	{
+		int32_t fd = socket(AF_INET6, SOCK_DGRAM, 0);
+		if(fd >= 0)
+			{ close(fd); }
+		available = (fd >= 0 || errno != EAFNOSUPPORT);
+	}
+	return available;
+}
+#endif
+
+// A socket for the addresses oscam works with: IPv6 that takes IPv4 too or, where there is no IPv6, IPv4
+int32_t cs_socket(int32_t type, int32_t proto)
+{
+#ifdef IPV6SUPPORT
+	if(cs_ipv6_available())
+	{
+		int32_t fd = socket(AF_INET6, type, proto);
+		if(fd >= 0)
+			{ set_socket_dualstack(fd); }
+		return fd;
+	}
+#endif
+	return socket(AF_INET, type, proto);
+}
+
+// Fills in the address of ip and port for a socket made by cs_socket() and returns its length
+socklen_t cs_sockaddr(struct SOCKADDR *sa, IN_ADDR_T *ip, uint16_t port)
+{
+	memset(sa, 0, sizeof(struct SOCKADDR));
+#ifdef IPV6SUPPORT
+	if(cs_ipv6_available())
+	{
+		struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)sa;
+		sin6->sin6_family = AF_INET6;
+		sin6->sin6_port = htons(port);
+		sin6->sin6_addr = *ip;
+		return sizeof(struct sockaddr_in6);
+	}
+
+	struct sockaddr_in *sin = (struct sockaddr_in *)sa;
+	sin->sin_family = AF_INET;
+	sin->sin_port = htons(port);
+	if(IN6_IS_ADDR_V4MAPPED(ip) || IN6_IS_ADDR_V4COMPAT(ip)) // "::" (any address) stays 0.0.0.0
+		{ memcpy(&sin->sin_addr.s_addr, ip->s6_addr + 12, 4); }
+	return sizeof(struct sockaddr_in);
+#else
+	sa->sin_family = AF_INET;
+	sa->sin_port = htons(port);
+	sa->sin_addr.s_addr = *ip;
+	return sizeof(struct sockaddr_in);
+#endif
+}
+
+// The address in a socket address, as oscam works with it: IPv4 of an IPv4 socket becomes v4-mapped
+IN_ADDR_T cs_sockaddr_ip(struct SOCKADDR *sa)
+{
+#ifdef IPV6SUPPORT
+	if(((struct sockaddr *)sa)->sa_family == AF_INET)
+	{
+		IN_ADDR_T ip;
+		cs_in6addr_ipv4map(&ip, ((struct sockaddr_in *)sa)->sin_addr.s_addr);
+		return ip;
+	}
+	return ((struct sockaddr_in6 *)sa)->sin6_addr;
+#else
+	return sa->sin_addr.s_addr;
 #endif
 }
 
