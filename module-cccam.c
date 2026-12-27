@@ -403,10 +403,6 @@ struct cc_srvid_block *is_sid_blocked(struct cc_card *card, struct cc_srvid *srv
 		{
 			break;
 		}
-		else if(srvid->ecmlen && ((struct cc_srvid_block *)srvid)->blocked_till > time(NULL))
-		{
-			ll_iter_remove_data(&it);
-		}
 	}
 	return srvid;
 }
@@ -441,7 +437,7 @@ struct cc_srvid *is_good_sid(struct cc_card *card, struct cc_srvid *srvid_good)
 	return srvid;
 }
 
-#define BLOCKING_SECONDS 6
+#define BLOCKING_SECONDS 10
 
 void add_sid_block(struct cc_card *card, struct cc_srvid *srvid_blocked, bool temporary)
 {
