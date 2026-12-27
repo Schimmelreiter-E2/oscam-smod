@@ -984,7 +984,8 @@ do
 		break
 	;;
 	'-c'|'--oscam-commit')
-		sha=`git log --no-merges 2>/dev/null | sed -n 1p | cut -d ' ' -f2 | cut -c1-8`
+		# oscam-smod: the commit that is built, also when it is a merge
+		sha=`git rev-parse HEAD 2>/dev/null | cut -c1-8`
 		echo $sha
 		break
 	;;
