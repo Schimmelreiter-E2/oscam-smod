@@ -34,9 +34,6 @@ void cs_resolve(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, sock
 #define RESOLVE_KEEP     4 // if the name can't be resolved, use its last known addresses however old they are
 int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, int32_t flags, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len);
 void cs_resolve_used(const char *hostname);
-#ifdef IPV6SUPPORT
-void cs_resolve_v4(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
-#endif
 IN_ADDR_T get_null_ip(void);
 void set_null_ip(IN_ADDR_T *ip);
 void set_localhost_ip(IN_ADDR_T *ip);
