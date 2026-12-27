@@ -1852,6 +1852,9 @@ struct s_reader										// contains device info, reader info and card info
 	int32_t			addr_retry;						// seconds after that until the first address is tried again (0 = ADDR_RETRY_FIRST)
 	int8_t			addr_pos;						// position of the address in use among the addresses of the server (1 = first)
 	int8_t			addr_probe;						// the first address is being tried again
+	time_t			addr_wait;						// udp: since when a request has been waiting for an answer (0 = none is)
+	int8_t			addr_answered;					// udp: the address in use has answered
+	int8_t			addr_round;						// udp: all addresses were tried and none of them answered
 	struct timeb	tcp_block_connect_till;			// time tcp connect ist blocked
 	int32_t			tcp_block_delay;				// incrementing block time
 	time_t			last_g;							// get (if last_s-last_g>tcp_rto - reconnect )

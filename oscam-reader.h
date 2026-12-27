@@ -14,6 +14,10 @@ void cs_clear_entitlement(struct s_reader *rdr);
 
 int32_t hostResolve(struct s_reader *reader);
 int32_t hostResolveNext(struct s_reader *reader);
+void reader_addr_sent(struct s_reader *rdr);
+void reader_addr_answered(struct s_reader *rdr);
+int32_t reader_addr_silent(struct s_reader *rdr);
+void network_udp_address_change(struct s_reader *reader);
 int32_t network_tcp_connection_open(struct s_reader *);
 void network_tcp_connection_close(struct s_reader *, char *);
 void clear_block_delay(struct s_reader *rdr);
