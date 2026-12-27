@@ -159,13 +159,6 @@ void cs_resolve(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, sock
 }
 
 #ifdef IPV6SUPPORT
-void cs_resolve_v4(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len)
-{
-	cs_getIPv6fromHost(hostname, ip, sock, sa_len, 1);
-}
-#endif
-
-#ifdef IPV6SUPPORT
 int32_t cs_in6addr_equal(struct in6_addr *a1, struct in6_addr *a2)
 {
 	return memcmp(a1, a2, 16) == 0;
