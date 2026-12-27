@@ -1745,7 +1745,7 @@ struct s_reader										// contains device info, reader info and card info
 	int8_t			force_irdeto;
 #endif
 #ifdef WITH_CARDREADER
-	uint8_t			boxkey[16];						// n3 boxkey 8 bytes, seca sessionkey 16 bytes, viaccess camid 4 bytes
+	uint8_t			boxkey[32];						// n3 boxkey 8 bytes, seca sessionkey 16 bytes, viaccess camid 4 bytes, jet 32 bytes
 	uint8_t			boxkey_length;
 	uint8_t			rsa_mod[120];					// rsa modulus for nagra cards.
 	uint8_t			rsa_mod_length;
