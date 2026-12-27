@@ -5368,18 +5368,10 @@ int32_t dvbapi_net_init_listenfd(void)
 	{
 		return 0;
 	}
-	int32_t opt = 0;
 
-#ifdef IPV6SUPPORT
-// azbox toolchain do not have this define
-#ifndef IPV6_V6ONLY
-#define IPV6_V6ONLY 26
-#endif
-	// set the server socket option to listen on IPv4 and IPv6 simultaneously
-	setsockopt(listenfd, IPPROTO_IPV6, IPV6_V6ONLY, (void *)&opt, sizeof(opt));
-#endif
+	set_socket_dualstack(listenfd);
 
-	opt = 1;
+	int32_t opt = 1;
 	setsockopt(listenfd, SOL_SOCKET, SO_REUSEADDR, (void *)&opt, sizeof(opt));
 	set_so_reuseport(listenfd);
 
@@ -7274,7 +7266,7 @@ static void *dvbapi_main_local(void *cli)
 							if(dvbapi_listenport_active)
 							{
 								// update webif data
-								client->ip = SIN_GET_ADDR(servaddr);
+								client->ip = cs_sockaddr_ip(&servaddr);
 								client->port = ntohs(SIN_GET_PORT(servaddr));
 							}
 

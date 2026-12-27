@@ -758,6 +758,10 @@ static void init_syslog_socket(void)
 		{
 			perror("Socket create error!");
 		}
+		else
+		{
+			set_socket_dualstack(syslog_socket);
+		}
 
 		cs_resolve(cfg.sysloghost, &in_addr, NULL, NULL);
 		syslog_addr_len = cs_sockaddr(&syslog_addr, &in_addr, (uint16_t)cfg.syslogport);

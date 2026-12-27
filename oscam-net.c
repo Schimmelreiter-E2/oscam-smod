@@ -843,7 +843,7 @@ int32_t accept_connection(struct s_module *module, int8_t module_idx, int8_t por
 		if((n = recvfrom(port->fd, buf + 3, 1024 - 3, 0, (struct sockaddr *)&cad, (socklen_t *)&scad)) > 0)
 		{
 			uint16_t rl;
-			IN_ADDR_T ip = cs_sockaddr_ip(&cad); // the port can be an IPv4 socket (system without IPv6)
+			IN_ADDR_T ip = cs_sockaddr_ip(&cad);
 			cl = find_client_by_ip(ip, ntohs(SIN_GET_PORT(cad)));
 			rl = n;
 			buf[0] = 'U';
@@ -886,7 +886,7 @@ int32_t accept_connection(struct s_module *module, int8_t module_idx, int8_t por
 		int32_t pfd3;
 		if((pfd3 = accept(port->fd, (struct sockaddr *)&cad, (socklen_t *)&scad)) > 0)
 		{
-			IN_ADDR_T ip = cs_sockaddr_ip(&cad); // the port can be an IPv4 socket (system without IPv6)
+			IN_ADDR_T ip = cs_sockaddr_ip(&cad);
 
 			if(cs_check_violation(ip, port->s_port))
 			{
@@ -930,10 +930,8 @@ void set_so_reuseport(int fd) {
 }
 
 /*
- * Lets an IPv6 socket handle IPv4 as well, as v4-mapped addresses, which is what oscam uses
- * for IPv4 when it is built with IPv6 support. That is the default on Linux, but not on
- * Windows or the BSDs: there a socket that doesn't ask for it only speaks IPv6.
- * Returns 0 on success (or if there is nothing to do) and -1 on error, with errno set.
+ * Allow an IPv6 socket to handle IPv4-mapped addresses (IPV6_V6ONLY=0).
+ * Returns 0 on success (or when unused), -1 on error with errno set.
  */
 int32_t set_socket_dualstack(int32_t fd)
 {
@@ -943,6 +941,22 @@ int32_t set_socket_dualstack(int32_t fd)
 #else
 	(void)fd;
 	return 0;
+#endif
+}
+
+/* Extract the IP address from a socket address, mapping IPv4 to v4-mapped IPv6 when IPV6SUPPORT is enabled. */
+IN_ADDR_T cs_sockaddr_ip(const struct SOCKADDR *sa)
+{
+#ifdef IPV6SUPPORT
+	if(((const struct sockaddr *)sa)->sa_family == AF_INET)
+	{
+		IN_ADDR_T ip;
+		cs_in6addr_ipv4map(&ip, ((const struct sockaddr_in *)sa)->sin_addr.s_addr);
+		return ip;
+	}
+	return ((const struct sockaddr_in6 *)sa)->sin6_addr;
+#else
+	return sa->sin_addr.s_addr;
 #endif
 }
 
@@ -1009,22 +1023,6 @@ socklen_t cs_sockaddr(struct SOCKADDR *sa, IN_ADDR_T *ip, uint16_t port)
 	sa->sin_port = htons(port);
 	sa->sin_addr.s_addr = *ip;
 	return sizeof(struct sockaddr_in);
-#endif
-}
-
-// The address in a socket address, as oscam works with it: IPv4 of an IPv4 socket becomes v4-mapped
-IN_ADDR_T cs_sockaddr_ip(struct SOCKADDR *sa)
-{
-#ifdef IPV6SUPPORT
-	if(((struct sockaddr *)sa)->sa_family == AF_INET)
-	{
-		IN_ADDR_T ip;
-		cs_in6addr_ipv4map(&ip, ((struct sockaddr_in *)sa)->sin_addr.s_addr);
-		return ip;
-	}
-	return ((struct sockaddr_in6 *)sa)->sin6_addr;
-#else
-	return sa->sin_addr.s_addr;
 #endif
 }
 
@@ -1123,17 +1121,10 @@ int32_t start_listener(struct s_module *module, struct s_port *port)
 		return 0;
 #endif
 	}
-#if defined(IPV6SUPPORT) && defined(IPV6_V6ONLY)
-	else
+	else if(set_socket_dualstack(port->fd) < 0)
 	{
-		// set the server socket option to listen on IPv4 and IPv6 simultaneously
-		int val = 0;
-		if(setsockopt(port->fd, IPPROTO_IPV6, IPV6_V6ONLY, (void *)&val, sizeof(val)) < 0)
-		{
-			cs_log("%s: setsockopt(IPV6_V6ONLY) failed (errno=%d: %s)", module->desc, errno, strerror(errno));
-		}
+		cs_log("%s: setsockopt(IPV6_V6ONLY) failed (errno=%d: %s)", module->desc, errno, strerror(errno));
 	}
-#endif
 
 	ov = 1;
 	if(setsockopt(port->fd, SOL_SOCKET, SO_REUSEADDR, (void *)&ov, sizeof(ov)) < 0)
