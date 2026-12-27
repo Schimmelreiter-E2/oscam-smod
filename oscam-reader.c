@@ -758,6 +758,14 @@ void casc_check_dcw(struct s_reader *reader, int32_t idx, int32_t rc, uint8_t *c
 #define ADDR_RETRY_FIRST 300
 #endif
 
+// If the first address fails again when it is tried again, the time until the next try doubles,
+// up to this. A server name can have an address where the server never answers (the IPv6
+// address of a router whose IPv4 address is forwarded to the server): trying it costs every
+// new connection a connect timeout.
+#ifndef ADDR_RETRY_MAX
+#define ADDR_RETRY_MAX 86400
+#endif
+
 enum { ADDR_KEEP, ADDR_NEXT, ADDR_FIRST };
 
 /*
@@ -781,7 +789,17 @@ static int32_t host_resolve(struct s_reader *rdr, int32_t mode)
 	in_port_t port = SIN_GET_PORT(cl->udp_sa);
 
 	if(mode == ADDR_NEXT)
-		{ rdr->addr_failed = time(NULL); }
+	{
+		rdr->addr_failed = time(NULL);
+		if(rdr->addr_pos <= 1) // it is the first address that failed
+		{
+			if(!rdr->addr_retry)
+				{ rdr->addr_retry = ADDR_RETRY_FIRST; }
+			else if(rdr->addr_probe) // and it failed again when it got its new chance
+				{ rdr->addr_retry = (rdr->addr_retry < ADDR_RETRY_MAX / 2) ? rdr->addr_retry * 2 : ADDR_RETRY_MAX; }
+		}
+	}
+	rdr->addr_probe = (mode == ADDR_FIRST);
 
 	// a reader keeps using the last known addresses of its server for as long as the name can't be resolved
 	int32_t flags = RESOLVE_KEEP | (mode == ADDR_NEXT ? RESOLVE_NEXT : 0) | (rdr->ipv4force ? RESOLVE_IPV4ONLY : 0);
@@ -800,7 +818,10 @@ static int32_t host_resolve(struct s_reader *rdr, int32_t mode)
 
 	if(!IP_ISSET(cl->ip)) { return 0; }
 
-	return pos ? pos : 1;
+	if(!pos) { pos = 1; }
+	rdr->addr_pos = pos;
+
+	return pos;
 }
 
 int32_t hostResolve(struct s_reader *rdr)
@@ -812,6 +833,14 @@ int32_t hostResolve(struct s_reader *rdr)
 int32_t hostResolveNext(struct s_reader *rdr)
 {
 	return host_resolve(rdr, ADDR_NEXT);
+}
+
+// The address in use works: the reader is connected to it or got an answer from it
+static void addr_works(struct s_reader *rdr)
+{
+	if(rdr->addr_pos <= 1) // the first address is fine (again)
+		{ rdr->addr_retry = 0; }
+	rdr->addr_probe = 0;
 }
 
 void clear_block_delay(struct s_reader *rdr)
@@ -888,7 +917,7 @@ static int32_t tcp_connection_open(struct s_reader *rdr)
 	// A new connection normally sticks to the address that worked last. Some time after an
 	// address has failed, the first (preferred) address of the server gets a new chance.
 	int32_t mode = ADDR_KEEP;
-	if(rdr->addr_failed && llabs(time(NULL) - rdr->addr_failed) >= ADDR_RETRY_FIRST)
+	if(rdr->addr_failed && llabs(time(NULL) - rdr->addr_failed) >= (rdr->addr_retry ? rdr->addr_retry : ADDR_RETRY_FIRST))
 	{
 		rdr->addr_failed = 0;
 		mode = ADDR_FIRST;
@@ -1042,6 +1071,7 @@ static int32_t tcp_connection_open(struct s_reader *rdr)
 
 	setTCPTimeouts(client->udp_fd);
 	clear_block_delay(rdr);
+	addr_works(rdr);
 	client->last = client->login = time((time_t *)0);
 	client->last_caid = NO_CAID_VALUE;
 	client->last_provid = NO_PROVID_VALUE;
