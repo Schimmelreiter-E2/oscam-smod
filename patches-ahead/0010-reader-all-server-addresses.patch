@@ -1,0 +1,425 @@
+Subject: reader: use all addresses of a server, one after the other
+
+A reader used a single address of its server's host name: the first IPv6
+address or, without one, the last IPv4 address the resolver returned
+(the first one in builds without IPV6SUPPORT). If the server could not
+be reached on that address, the reader never tried the others. The IPv4
+fallback of 2024 (ipv6_connect_failed) only covered one case of this:
+TCP readers, one switch from IPv6 to IPv4 per connect cycle. It did not
+help with several IPv4 addresses (multihomed servers, DNS round robin)
+or with UDP readers, and it reset the connect back-off on every cycle.
+
+Now a reader works through all addresses of the name:
+
+- The addresses (up to 16) are put in a fixed order: IPv6 first, then
+  IPv4, each sorted by address. The order the resolver happens to
+  return them in (DNS round robin) does not matter.
+- The reader stays on the address it is connected to for as long as it
+  works, also across reconnects.
+- If a connect fails, the next address is tried at once. After a
+  connect timeout this is limited to three addresses per attempt, so
+  that a reader thread is not blocked for long. The delay before the
+  next attempt (tcp block delay) only starts after all addresses have
+  failed, as it did before for the single address.
+- 5 minutes (ADDR_RETRY_FIRST) after the last failed connect, the next
+  new connection starts at the first address again, so a reader goes
+  back to IPv6 or to the preferred line once it is available again.
+- camd35 UDP readers move on to the next address when they get no
+  answers (the existing re-resolve after the timeout).
+- ipv4force still limits a reader to the IPv4 addresses.
+
+cs_resolve_rr() is the new resolver function for this. It replaces the
+body of cs_getIPv6fromHost(); the ipv6_connect_failed flag is gone.
+---
+ globals.h       |   2 +-
+ module-camd35.c |   2 +-
+ oscam-net.c     | 124 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++--------------------
+ oscam-net.h     |   1 +
+ oscam-reader.c  | 118 ++++++++++++++++++++++++++++++++++++++++++++++++++----------------------
+ oscam-reader.h  |   1 +
+ 6 files changed, 177 insertions(+), 71 deletions(-)
+
+diff --git a/globals.h b/globals.h
+index 93c1398ebf7f1bed857a17b16799b278d28202dc..e9856c20757e29ad441429b9f68407b4781bf5b4 100644
+--- a/globals.h
++++ b/globals.h
+@@ -1839,7 +1839,7 @@ struct s_reader										// contains device info, reader info and card info
+ 	int32_t			tcp_rto;						// reconnect timeout
+ 	int32_t			tcp_reconnect_delay;			// max tcp connection block delay
+ 	uint8_t			ipv4force;
+-	uint8_t			ipv6_connect_failed;
++	time_t			addr_failed;					// time the reader had to move on to another address of the server
+ 	struct timeb	tcp_block_connect_till;			// time tcp connect ist blocked
+ 	int32_t			tcp_block_delay;				// incrementing block time
+ 	time_t			last_g;							// get (if last_s-last_g>tcp_rto - reconnect )
+diff --git a/module-camd35.c b/module-camd35.c
+index 777b3ea1fb9272eef9501afae050f19ce2d84578..26c214e94f68633261f1dce5aa5db6a00d85dd1b 100644
+--- a/module-camd35.c
++++ b/module-camd35.c
+@@ -833,7 +833,7 @@ int32_t camd35_tcp_connect(struct s_client *cl)
+ 			IN_ADDR_T last_ip;
+ 			IP_ASSIGN(last_ip, cl->ip);
+ 
+-			if(!hostResolve(cl->reader))
++			if(!hostResolveNext(cl->reader)) // no answers: try the next address of the server
+ 			{
+ 				network_tcp_connection_close(cl->reader, "no ip");
+ 				return 0;
+diff --git a/oscam-net.c b/oscam-net.c
+index bb416ab4e75edd7246a25a133b026181d7508cf6..ddf72d56498c29d92c9adf7ca53c4aa8b4f510e0 100644
+--- a/oscam-net.c
++++ b/oscam-net.c
+@@ -283,55 +283,113 @@ uint32_t cs_getIPfromHost(const char *hostname)
+ #ifdef IPV6SUPPORT
+ void cs_getIPv6fromHost(const char *hostname, struct in6_addr *addr, struct sockaddr_storage *sa, socklen_t *sa_len, uint8_t forceV4)
+ {
+-	uint32_t ipv4addr = 0;
+-	uint8_t ipv6_found = 0;
+-	struct addrinfo hints, *res = NULL, *ai;
++	cs_resolve_rr(hostname, NULL, false, forceV4, addr, sa, sa_len);
++}
++#endif
++
++static void cs_addrinfo_ip(struct addrinfo *ai, IN_ADDR_T *ip)
++{
++#ifdef IPV6SUPPORT
++	if(ai->ai_family == AF_INET)
++		{ cs_in6addr_ipv4map(ip, ((struct sockaddr_in *)(ai->ai_addr))->sin_addr.s_addr); }
++	else
++		{ IP_ASSIGN(*ip, SIN_GET_ADDR(*ai->ai_addr)); }
++#else
++	*ip = ((struct sockaddr_in *)(ai->ai_addr))->sin_addr.s_addr;
++#endif
++}
++
++// Order of the addresses of a host name: IPv6 first, then IPv4, each sorted by address
++static int32_t cs_addrinfo_cmp(struct addrinfo *a, struct addrinfo *b)
++{
++	if(a->ai_family != b->ai_family)
++		{ return (a->ai_family == AF_INET6) ? -1 : 1; }
++
++	if(a->ai_family == AF_INET6)
++		{ return memcmp(&((struct sockaddr_in6 *)(a->ai_addr))->sin6_addr, &((struct sockaddr_in6 *)(b->ai_addr))->sin6_addr, sizeof(struct in6_addr)); }
++
++	return memcmp(&((struct sockaddr_in *)(a->ai_addr))->sin_addr, &((struct sockaddr_in *)(b->ai_addr))->sin_addr, sizeof(struct in_addr));
++}
++
++/*
++ * Resolves hostname and returns one of its addresses in ip (and in sa/sa_len if given).
++ * A host name can have several addresses. They are used in a fixed order, whatever order
++ * the resolver returns them in: IPv6 first, then IPv4, each sorted by address.
++ *   cur is NULL or not (or no longer) an address of the host: the first address is returned
++ *   cur is an address of the host: this address is returned again or, if next is set,
++ *                                  the address following it (round robin)
++ * ipv4only limits the addresses to IPv4.
++ * Returns the position (1 = first) of the returned address or 0 if hostname can't be
++ * resolved. ip, sa and sa_len are left untouched in that case.
++ */
++int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, bool next, bool ipv4only, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len)
++{
++	struct addrinfo hints, *res = NULL, *ai, *list[16];
++	int32_t i, n = 0, pos = 0;
++	IN_ADDR_T addr;
++
+ 	memset(&hints, 0, sizeof(hints));
+ 	hints.ai_socktype = SOCK_STREAM;
++	hints.ai_protocol = IPPROTO_TCP;
++#ifdef IPV6SUPPORT
++	hints.ai_family = ipv4only ? AF_INET : AF_UNSPEC;
++#else
++	hints.ai_family = AF_INET;
++	(void)ipv4only;
++#endif
+ 
+-	if (forceV4)
+-	{
+-		hints.ai_family = AF_INET;
+-	}
+-	else
++	int32_t err = getaddrinfo(hostname, NULL, &hints, &res);
++	if(err != 0)
++		{ res = NULL; }
++
++	for(ai = res; ai && n < (int32_t)(sizeof(list) / sizeof(list[0])); ai = ai->ai_next)
+ 	{
+-		hints.ai_family = AF_UNSPEC;
++		if(!ai->ai_addr || (ai->ai_family != AF_INET6 && ai->ai_family != AF_INET))
++			{ continue; }
++
++		for(i = 0; i < n && cs_addrinfo_cmp(ai, list[i]) > 0; i++) { } // sorted insert
++
++		if(i < n && cs_addrinfo_cmp(ai, list[i]) == 0)
++			{ continue; } // already in the list
++
++		memmove(&list[i + 1], &list[i], (n - i) * sizeof(list[0]));
++		list[i] = ai;
++		n++;
+ 	}
+ 
+-	hints.ai_protocol = IPPROTO_TCP;
+-	int32_t err = getaddrinfo(hostname, NULL, &hints, &res);
+-	if(err != 0 || !res || !res->ai_addr)
++	if(!n)
+ 	{
+ 		cs_log("can't resolve %s, error: %s", hostname, err ? gai_strerror(err) : "unknown");
++		if(res)
++			{ freeaddrinfo(res); }
++		return 0;
+ 	}
+-	else
++
++	for(i = 0; cur && i < n; i++)
+ 	{
+-		// walk the list with its own pointer: res must stay the head for freeaddrinfo()
+-		for(ai = res; ai; ai = ai->ai_next)
++		cs_addrinfo_ip(list[i], &addr);
++		if(IP_EQUAL(addr, *cur))
+ 		{
+-			if ((!forceV4 && !ipv6_found) || (forceV4))
+-			{
+-				ipv4addr = ((struct sockaddr_in *)(ai->ai_addr))->sin_addr.s_addr;
+-				if(ai->ai_family == AF_INET)
+-					{ cs_in6addr_ipv4map(addr, ipv4addr); }
+-				else
+-				{
+-					IP_ASSIGN(*addr, SIN_GET_ADDR(*ai->ai_addr));
+-					ipv6_found = 1;
+-				}
+-				if(sa)
+-					{ memcpy(sa, ai->ai_addr, ai->ai_addrlen); }
+-				if(sa_len)
+-					{ *sa_len = ai->ai_addrlen; }
+-			}
++			pos = next ? (i + 1) % n : i;
++			break;
+ 		}
+ 	}
+ 
+-	if(res)
+-		{ freeaddrinfo(res); }
+-}
++	cs_addrinfo_ip(list[pos], ip);
++#ifdef IPV6SUPPORT
++	if(sa)
++		{ memcpy(sa, list[pos]->ai_addr, list[pos]->ai_addrlen); }
++	if(sa_len)
++		{ *sa_len = list[pos]->ai_addrlen; }
++#else
++	if(sa_len)
++		{ *sa_len = sizeof(*sa); }
+ #endif
+ 
++	freeaddrinfo(res);
++	return pos + 1;
++}
++
+ #if defined(IPV6SUPPORT) && defined(__linux__) && !defined(IPV6_V6ONLY)
+ // azbox toolchain do not have this define
+ #define IPV6_V6ONLY 26
+diff --git a/oscam-net.h b/oscam-net.h
+index d60ae3344c9b4570c9701565530e84cb743e93b8..a8c682a4d2920582183766b5ec4b6c5d604033a5 100644
+--- a/oscam-net.h
++++ b/oscam-net.h
+@@ -29,6 +29,7 @@ void cs_inet_ntoa_init(void);
+ char *cs_inet_ntoa(IN_ADDR_T addr);
+ void cs_inet_addr(char *txt, IN_ADDR_T *out);
+ void cs_resolve(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
++int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, bool next, bool ipv4only, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len);
+ #ifdef IPV6SUPPORT
+ void cs_resolve_v4(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
+ #endif
+diff --git a/oscam-reader.c b/oscam-reader.c
+index c5c550f7d56edf09c45bba79b31c73bb843fe052..86031188b43e7309f37a1786b3890d50a175442e 100644
+--- a/oscam-reader.c
++++ b/oscam-reader.c
+@@ -752,8 +752,26 @@ void casc_check_dcw(struct s_reader *reader, int32_t idx, int32_t rc, uint8_t *c
+ 	cl->pending = pending;
+ }
+ 
+-int32_t hostResolve(struct s_reader *rdr)
++// seconds after which a reader that had to move on to another address of its server starts
++// with the first (preferred) address again when it builds up a new connection
++#ifndef ADDR_RETRY_FIRST
++#define ADDR_RETRY_FIRST 300
++#endif
++
++enum { ADDR_KEEP, ADDR_NEXT, ADDR_FIRST };
++
++/*
++ * Resolves the address of the server of a reader. A server name can have several addresses
++ * (IPv6 before IPv4):
++ *   ADDR_KEEP  the one in use is kept as long as the name still resolves to it, otherwise
++ *              the first one is taken
++ *   ADDR_NEXT  the address following the one in use is taken (round robin)
++ *   ADDR_FIRST the first one is taken
++ * Returns the position (1 = first) of the address or 0 if there is none.
++ */
++static int32_t host_resolve(struct s_reader *rdr, int32_t mode)
+ {
++	static const char *const txt[] = { "resolved", "next address", "first address" };
+ 	struct s_client *cl = rdr->client;
+ 
+ 	if(!cl) { return 0; }
+@@ -761,31 +779,37 @@ int32_t hostResolve(struct s_reader *rdr)
+ 	IN_ADDR_T last_ip;
+ 	IP_ASSIGN(last_ip, cl->ip);
+ 	in_port_t port = SIN_GET_PORT(cl->udp_sa);
+-/*
+-	force v4/v6 hostResolve
+-*/
+-#ifdef IPV6SUPPORT
+-	if (rdr->ipv4force || rdr->ipv6_connect_failed)
+-	{
+-		cs_resolve_v4(rdr->device, &cl->ip, &cl->udp_sa, &cl->udp_sa_len);
+-		rdr->ipv6_connect_failed = 0; // reset ipv6 connection fail to retry on next connect cycle
+-	}
+-	else
+-	{
+-#endif
+-		cs_resolve(rdr->device, &cl->ip, &cl->udp_sa, &cl->udp_sa_len);
+-#ifdef IPV6SUPPORT
+-	}
++
++	if(mode == ADDR_NEXT)
++		{ rdr->addr_failed = time(NULL); }
++
++	int32_t pos = cs_resolve_rr(rdr->device, (mode == ADDR_FIRST) ? NULL : &cl->ip, mode == ADDR_NEXT, rdr->ipv4force, &cl->ip, &cl->udp_sa, &cl->udp_sa_len);
++#ifndef IPV6SUPPORT
++	if(!pos)
++		{ set_null_ip(&cl->ip); }
+ #endif
+ 	IP_ASSIGN(SIN_GET_ADDR(cl->udp_sa), cl->ip);
+ 	SIN_GET_PORT(cl->udp_sa) = port; // resolving must not reset the port of a reader that is in use
+ 
+ 	if(!IP_EQUAL(cl->ip, last_ip))
+ 	{
+-		cs_log("%s: resolved ip=%s", rdr->device, cs_inet_ntoa(cl->ip));
++		cs_log("%s: %s ip=%s", rdr->device, txt[mode], cs_inet_ntoa(cl->ip));
+ 	}
+ 
+-	return IP_ISSET(cl->ip);
++	if(!IP_ISSET(cl->ip)) { return 0; }
++
++	return pos ? pos : 1;
++}
++
++int32_t hostResolve(struct s_reader *rdr)
++{
++	return host_resolve(rdr, ADDR_KEEP);
++}
++
++// The address in use does not work: move on to the next address of the server
++int32_t hostResolveNext(struct s_reader *rdr)
++{
++	return host_resolve(rdr, ADDR_NEXT);
+ }
+ 
+ void clear_block_delay(struct s_reader *rdr)
+@@ -830,7 +854,19 @@ int32_t is_connect_blocked(struct s_reader *rdr)
+ 	return blocked;
+ }
+ 
+-int32_t network_tcp_connection_open(struct s_reader *rdr)
++// The address in use failed. If the server has another address, that one is tried next and
++// retry is returned (-2: failed quickly, -3: timed out). The connect is only blocked for a
++// while after all addresses have failed.
++static int32_t connect_failed(struct s_reader *rdr, int32_t retry)
++{
++	if(hostResolveNext(rdr) > 1)
++		{ return retry; }
++
++	block_connect(rdr);
++	return -1;
++}
++
++static int32_t tcp_connection_open(struct s_reader *rdr)
+ {
+ 	if(!rdr || !rdr->client) { return -1; }
+ 	struct s_client *client = rdr->client;
+@@ -846,7 +882,17 @@ int32_t network_tcp_connection_open(struct s_reader *rdr)
+ 
+ 	IN_ADDR_T last_ip;
+ 	IP_ASSIGN(last_ip, client->ip);
+-	if(!hostResolve(rdr))
++
++	// A new connection normally sticks to the address that worked last. Some time after an
++	// address has failed, the first (preferred) address of the server gets a new chance.
++	int32_t mode = ADDR_KEEP;
++	if(rdr->addr_failed && llabs(time(NULL) - rdr->addr_failed) >= ADDR_RETRY_FIRST)
++	{
++		rdr->addr_failed = 0;
++		mode = ADDR_FIRST;
++	}
++
++	if(!host_resolve(rdr, mode))
+ 	{
+ 		block_connect(rdr);
+ 		return -1;
+@@ -889,8 +935,7 @@ int32_t network_tcp_connection_open(struct s_reader *rdr)
+ 	{
+ 		rdr_log(rdr, "Socket creation failed (errno=%d %s)", errno, strerror(errno));
+ 		client->udp_fd = 0;
+-		block_connect(rdr);
+-		return -1;
++		return connect_failed(rdr, -2);
+ 	}
+ 
+ 	set_socket_priority(client->udp_fd, cfg.netprio);
+@@ -983,23 +1028,11 @@ int32_t network_tcp_connection_open(struct s_reader *rdr)
+ 		}
+ 		if(r != 0)
+ 		{
++			bool timed_out = (errno == ETIMEDOUT);
+ 			rdr_log(rdr, "connect failed: %s", strerror(errno));
+-#ifdef IPV6SUPPORT
+-			if (!IN6_IS_ADDR_V4MAPPED(&rdr->client->ip) && !IN6_IS_ADDR_V4COMPAT(&rdr->client->ip) && !rdr->ipv6_connect_failed)
+-			{
+-				rdr->ipv6_connect_failed = 1;
+-				rdr_log(rdr, "connect via IPv6(%s) failed - try IPv4 fallback", cs_inet_ntoa(rdr->client->ip));
+-			}
+-			else
+-			{
+-#endif
+-				block_connect(rdr); // connect has failed. Block connect for a while
+-#ifdef IPV6SUPPORT
+-			}
+-#endif
+ 			close(client->udp_fd);
+ 			client->udp_fd = 0;
+-			return -1;
++			return connect_failed(rdr, timed_out ? -3 : -2);
+ 		}
+ 	}
+ 
+@@ -1017,6 +1050,19 @@ int32_t network_tcp_connection_open(struct s_reader *rdr)
+ 	return client->udp_fd;
+ }
+ 
++int32_t network_tcp_connection_open(struct s_reader *rdr)
++{
++	int32_t i, timeouts = 0, handle = -2;
++
++	// If an address of the server fails and there is another one left, that one is tried right
++	// away. As every timeout blocks the reader for 3 seconds, this ends after the third one and
++	// continues with the next call.
++	for(i = 0; i < 16 && (handle == -2 || (handle == -3 && ++timeouts < 3)); i++)
++		{ handle = tcp_connection_open(rdr); }
++
++	return (handle < 0) ? -1 : handle;
++}
++
+ void network_tcp_connection_close(struct s_reader *reader, char *reason)
+ {
+ 	if(!reader)
+diff --git a/oscam-reader.h b/oscam-reader.h
+index 5395c17b2dad019d0fa29793b66b71f9475616e9..0b26c135dfa6a9f75b73e34cb454ba22d36ddbb9 100644
+--- a/oscam-reader.h
++++ b/oscam-reader.h
+@@ -13,6 +13,7 @@ S_ENTITLEMENT *cs_add_entitlement(struct s_reader *rdr, uint16_t caid, uint32_t
+ void cs_clear_entitlement(struct s_reader *rdr);
+ 
+ int32_t hostResolve(struct s_reader *reader);
++int32_t hostResolveNext(struct s_reader *reader);
+ int32_t network_tcp_connection_open(struct s_reader *);
+ void network_tcp_connection_close(struct s_reader *, char *);
+ void clear_block_delay(struct s_reader *rdr);

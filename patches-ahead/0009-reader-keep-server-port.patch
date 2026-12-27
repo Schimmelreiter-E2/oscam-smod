@@ -1,0 +1,34 @@
+Subject: reader: keep the server port when the address is resolved again
+
+With IPV6SUPPORT, hostResolve() copies the whole socket address returned
+by getaddrinfo() into the reader's address, and that one has port 0.
+A TCP reader sets the port again before it connects, but a camd35 UDP
+reader (cs357x) resolves again while it is in use (after its timeout
+without answers) and then sent every request to port 0: sendto() failed
+with EINVAL and the reader never recovered.
+
+Keep the port across the lookup.
+---
+ oscam-reader.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/oscam-reader.c b/oscam-reader.c
+index 6d91ddcecbf7a5be3b5fe68be375a097a38b05ad..c5c550f7d56edf09c45bba79b31c73bb843fe052 100644
+--- a/oscam-reader.c
++++ b/oscam-reader.c
+@@ -760,6 +760,7 @@ int32_t hostResolve(struct s_reader *rdr)
+ 
+ 	IN_ADDR_T last_ip;
+ 	IP_ASSIGN(last_ip, cl->ip);
++	in_port_t port = SIN_GET_PORT(cl->udp_sa);
+ /*
+ 	force v4/v6 hostResolve
+ */
+@@ -777,6 +778,7 @@ int32_t hostResolve(struct s_reader *rdr)
+ 	}
+ #endif
+ 	IP_ASSIGN(SIN_GET_ADDR(cl->udp_sa), cl->ip);
++	SIN_GET_PORT(cl->udp_sa) = port; // resolving must not reset the port of a reader that is in use
+ 
+ 	if(!IP_EQUAL(cl->ip, last_ip))
+ 	{

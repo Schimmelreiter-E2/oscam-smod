@@ -1,0 +1,121 @@
+Subject: net: ask for IPv4 on every IPv6 socket that needs it
+
+With IPv6 support, oscam handles IPv4 as v4-mapped addresses on IPv6
+sockets. Whether such a socket takes IPv4 at all is a default of the
+system: yes on Linux, no on Windows and the BSDs. The ports of the
+protocols and the dvbapi listener ask for it, but these sockets did not:
+
+- the listening socket of the web interface
+- the listening socket of the stream relay, and its connections to the
+  stream source and to radegast
+- the socket for the remote syslog host
+
+On Windows (Cygwin) the web interface could only be reached over IPv6,
+while the cccam, cs378x, newcamd and radegast ports of the same process
+took IPv4 too. Adds set_socket_dualstack() and uses it for the five.
+---
+ module-streamrelay.c |  3 +++
+ module-webif.c       |  4 ++++
+ oscam-log.c          |  4 ++++
+ oscam-net.c          | 17 +++++++++++++++++
+ oscam-net.h          |  1 +
+ 5 files changed, 29 insertions(+)
+
+diff --git a/module-streamrelay.c b/module-streamrelay.c
+index 2aa873ff066a4ef449c771f22e74ed4bb69b56f6..75b8116578a6ccfb9ef5174270aea865a0db7e41 100644
+--- a/module-streamrelay.c
++++ b/module-streamrelay.c
+@@ -89,6 +89,7 @@ static bool connect_to_radegast(void)
+ 		gRadegastFd = 0;
+ 		return false;
+ 	}
++	set_socket_dualstack(gRadegastFd); // the server may have an IPv4 address
+ 
+ 	int32_t flags = fcntl(gRadegastFd, F_GETFL);
+ 	fcntl(gRadegastFd, F_SETFL, flags | O_NONBLOCK);
+@@ -1435,6 +1436,7 @@ static int32_t connect_to_stream(char *http_buf, int32_t http_buf_len, char *str
+ 
+ 	if ((streamfd = socket(DEFAULT_AF, SOCK_STREAM, 0)) == -1)
+ 		{ return streamfd; }
++	set_socket_dualstack(streamfd); // the source may have an IPv4 address
+ 
+ 	struct timeval tv;
+ 	tv.tv_sec = 2;
+@@ -2000,6 +2002,7 @@ static void *stream_server(void)
+ 			cs_log("ERROR: cannot create stream server socket! (errno=%d %s)", errno, strerror(errno));
+ 			break;
+ 		}
++		set_socket_dualstack(listenfd); // listen on IPv4 too
+ 
+ 		bzero(&servaddr,sizeof(servaddr));
+ 		servaddr.sin6_family = AF_INET6;
+diff --git a/module-webif.c b/module-webif.c
+index 8845fd73de73f2dccdda8ee8c88bf44e923f295c..79c05e39bf509a2a495d1ca705b8feefae2143e6 100644
+--- a/module-webif.c
++++ b/module-webif.c
+@@ -11443,6 +11443,10 @@ static void *http_server(void *UNUSED(d))
+ 
+ 			ia->sin6_family = AF_INET6;
+ 			ia->sin6_port = htons(cfg.http_port);
++
++			// listen on IPv4 too, as the ports of the protocols do
++			if(set_socket_dualstack(listen_sock) < 0)
++				{ cs_log("HTTP Server: setsockopt(IPV6_V6ONLY) failed (errno=%d %s)", errno, strerror(errno)); }
+ 		}
+ 	}
+ #endif
+diff --git a/oscam-log.c b/oscam-log.c
+index ab8fdaa1177abaff1d08492cb8f7d5c9cc49e479..89ff1cb7fd45177b0b109ac6a577477cdf3be5c1 100644
+--- a/oscam-log.c
++++ b/oscam-log.c
+@@ -757,6 +757,10 @@ static void init_syslog_socket(void)
+ 		{
+ 			perror("Socket create error!");
+ 		}
++		else
++		{
++			set_socket_dualstack(syslog_socket); // the syslog host may have an IPv4 address
++		}
+ 
+ 		memset((char *) &syslog_addr, 0, sizeof(syslog_addr));
+ 		SIN_GET_FAMILY(syslog_addr) = DEFAULT_AF;
+diff --git a/oscam-net.c b/oscam-net.c
+index 986820301f9d34139be6be1d20315df7b6ae6354..b29a66d178bf1a2687e09ce54ea2a86d6045d1f7 100644
+--- a/oscam-net.c
++++ b/oscam-net.c
+@@ -924,6 +924,23 @@ void set_so_reuseport(int fd) {
+ #endif
+ }
+ 
++/*
++ * Lets an IPv6 socket handle IPv4 as well, as v4-mapped addresses, which is what oscam uses
++ * for IPv4 when it is built with IPv6 support. That is the default on Linux, but not on
++ * Windows or the BSDs: there a socket that doesn't ask for it only speaks IPv6.
++ * Returns 0 on success (or if there is nothing to do) and -1 on error, with errno set.
++ */
++int32_t set_socket_dualstack(int32_t fd)
++{
++#if defined(IPV6SUPPORT) && defined(IPV6_V6ONLY)
++	int32_t val = 0;
++	return setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, (void *)&val, sizeof(val));
++#else
++	(void)fd;
++	return 0;
++#endif
++}
++
+ int32_t bind_with_wait(int32_t fd, const struct sockaddr *addr, socklen_t addrlen, const char *desc)
+ {
+ 	int32_t remaining = (cfg.bindwait > 0) ? cfg.bindwait : 0;
+diff --git a/oscam-net.h b/oscam-net.h
+index 3714fc204a6fc9ec8a4417e4d37c522353b0f982..c2892388b262ab7f58e4a04a4ce940526101595f 100644
+--- a/oscam-net.h
++++ b/oscam-net.h
+@@ -43,6 +43,7 @@ int set_socket_priority(int fd, int priority);
+ void setTCPTimeouts(int32_t sock);
+ int set_nonblock(int32_t fd, bool nonblock);
+ void set_so_reuseport(int fd);
++int32_t set_socket_dualstack(int32_t fd);
+ int8_t check_fd_for_data(int32_t fd);
+ int32_t recv_from_udpipe(uint8_t *);
+ int32_t process_input(uint8_t *buf, int32_t buflen, int32_t timeout);

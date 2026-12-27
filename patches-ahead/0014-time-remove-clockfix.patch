@@ -1,0 +1,186 @@
+Subject: time: remove CLOCKFIX, it sets the system clock back to a wrong time
+
+With CLOCKFIX, cs_ftime(), cs_ftimeus() and cs_gettime() remember the
+latest time they have seen. If the system time is earlier than that, they
+call settimeofday() and put the remembered time back.
+
+So every step of the clock into the past is undone, also the ones that
+correct it. If the clock has once jumped ahead (e.g. a transponder with a
+wrong time on a DVB receiver), neither NTP nor the user can set it right
+until oscam is restarted. Recordings and timers on the receiver fail.
+
+What the option was made for, a monotonic clock for the time
+measurements, had been disabled since 2014 and was removed in 731e29ea4.
+Only the part that changes the system time was left. It is off by
+default, but "config.sh --enable all" turns it on.
+---
+ .gitlab/oscam-helper.yml |  1 -
+ README.config            |  2 +-
+ config.h                 |  1 -
+ config.sh                |  4 +---
+ module-webif-tpl.c       |  1 -
+ oscam-time.c             | 40 ----------------------------------------
+ oscam.c                  |  1 -
+ 7 files changed, 2 insertions(+), 48 deletions(-)
+
+diff --git a/.gitlab/oscam-helper.yml b/.gitlab/oscam-helper.yml
+index 2d445ba29118e68a4e93d2b5acf666d69d3098b0..e91831f78b93f3a382f7b11b21de294563b69fe9 100644
+--- a/.gitlab/oscam-helper.yml
++++ b/.gitlab/oscam-helper.yml
+@@ -205,7 +205,6 @@
+             touch $HOME/toolchains/${ARCH}_generic/download.ok;
+         fi;
+         if [ "$ARCH" == "android12" ]; then
+-            DISABLE_OPT+=" CLOCKFIX";
+             CFLAGS="-march=armv7-a -mtune=cortex-a9 -mfloat-abi=softfp -mfpu=vfpv3-d16 -U__ANDROID_API__ -DANDROID -D__ANDROID_API__=31 -fpic -fno-addrsig -funwind-tables -fstack-protector-strong -no-canonical-prefixes -Wno-invalid-command-line-argument -Wno-unused-command-line-argument -Wno-ignored-optimization-argument";
+             MAKE_OPT+=" LIB_RT= LIB_PTHREAD=";
+         fi;
+diff --git a/README.config b/README.config
+index 9b99c3c4e8ed0b0348edeeb5bbb93ba7026e6982..b6f8ca46779b7116e82d740de7c984490fdedb02 100644
+--- a/README.config
++++ b/README.config
+@@ -81,7 +81,7 @@ Examples:
+   ./config.sh --create-cert ecdsa prime256v1 ca 'My OSCam Distribution'
+ 
+ Available options:
+-       addons: WEBIF WEBIF_LIVELOG WEBIF_JQUERY WITH_COMPRESS_WEBIF WITH_SSL HAVE_DVBAPI WITH_EXTENDED_CW WITH_NEUTRINO READ_SDT_CHARSETS CS_ANTICASC WITH_DEBUG MODULE_MONITOR WITH_LB CS_CACHEEX CS_CACHEEX_AIO CW_CYCLE_CHECK LCDSUPPORT LEDSUPPORT CLOCKFIX IPV6SUPPORT WITH_ARM_NEON WITH_SIGNING WITH_EMU WITH_SOFTCAM
++       addons: WEBIF WEBIF_LIVELOG WEBIF_JQUERY WITH_COMPRESS_WEBIF WITH_SSL HAVE_DVBAPI WITH_EXTENDED_CW WITH_NEUTRINO READ_SDT_CHARSETS CS_ANTICASC WITH_DEBUG MODULE_MONITOR WITH_LB CS_CACHEEX CS_CACHEEX_AIO CW_CYCLE_CHECK LCDSUPPORT LEDSUPPORT IPV6SUPPORT WITH_ARM_NEON WITH_SIGNING WITH_EMU WITH_SOFTCAM
+     protocols: MODULE_CAMD33 MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_NEWCAMD MODULE_CCCAM MODULE_CCCSHARE MODULE_GBOX MODULE_RADEGAST MODULE_SCAM MODULE_SERIAL MODULE_CONSTCW MODULE_PANDORA MODULE_GHTTP MODULE_STREAMRELAY
+       readers: READER_NAGRA READER_NAGRA_MERLIN READER_IRDETO READER_CONAX READER_CRYPTOWORKS READER_SECA READER_VIACCESS READER_VIDEOGUARD READER_DRE READER_TONGFANG READER_BULCRYPT READER_GRIFFIN READER_DGCRYPT
+  card_readers: CARDREADER_PHOENIX CARDREADER_INTERNAL CARDREADER_SC8IN1 CARDREADER_MP35 CARDREADER_SMARGO CARDREADER_DB2COM CARDREADER_STAPI CARDREADER_STAPI5 CARDREADER_STINGER CARDREADER_DRECAS
+diff --git a/config.h b/config.h
+index 3b281ab3f4bab7101070015b5979710ed48fc04b..4f23df749e7373b16a7739491ef64982bd89a8c2 100644
+--- a/config.h
++++ b/config.h
+@@ -15,7 +15,6 @@
+ #endif
+ //#define WITH_NEUTRINO 1
+ #define READ_SDT_CHARSETS 1
+-//#define CLOCKFIX 1
+ //#define CS_ANTICASC 1
+ #define WITH_DEBUG 1
+ #define WITH_LB 1
+diff --git a/config.sh b/config.sh
+index 1aaafd72a43fb9b0fbc2731d15fcb0794bfe9a24..d19938136625f0f0f99ae7a873f9c82eeaef55d9 100755
+--- a/config.sh
++++ b/config.sh
+@@ -1,6 +1,6 @@
+ #!/bin/sh
+ 
+-addons="WEBIF WEBIF_LIVELOG WEBIF_JQUERY WEBIF_WIKI WITH_COMPRESS_WEBIF HAVE_DVBAPI WITH_EXTENDED_CW WITH_NEUTRINO READ_SDT_CHARSETS CS_ANTICASC WITH_DEBUG MODULE_MONITOR WITH_LB CS_CACHEEX CS_CACHEEX_AIO CW_CYCLE_CHECK LCDSUPPORT LEDSUPPORT CLOCKFIX IPV6SUPPORT WITH_CARDLIST WITH_EMU WITH_SOFTCAM WITH_ARM_NEON WITH_SIGNING"
++addons="WEBIF WEBIF_LIVELOG WEBIF_JQUERY WEBIF_WIKI WITH_COMPRESS_WEBIF HAVE_DVBAPI WITH_EXTENDED_CW WITH_NEUTRINO READ_SDT_CHARSETS CS_ANTICASC WITH_DEBUG MODULE_MONITOR WITH_LB CS_CACHEEX CS_CACHEEX_AIO CW_CYCLE_CHECK LCDSUPPORT LEDSUPPORT IPV6SUPPORT WITH_CARDLIST WITH_EMU WITH_SOFTCAM WITH_ARM_NEON WITH_SIGNING"
+ protocols="MODULE_CAMD33 MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_NEWCAMD MODULE_CCCAM MODULE_CCCSHARE MODULE_GBOX MODULE_RADEGAST MODULE_SCAM MODULE_SERIAL MODULE_CONSTCW MODULE_PANDORA MODULE_GHTTP MODULE_STREAMRELAY"
+ readers="READER_NAGRA READER_NAGRA_MERLIN READER_IRDETO READER_CONAX READER_CRYPTOWORKS READER_SECA READER_VIACCESS READER_VIDEOGUARD READER_DRE READER_TONGFANG READER_STREAMGUARD READER_JET READER_BULCRYPT READER_GRIFFIN READER_DGCRYPT"
+ card_readers="CARDREADER_PHOENIX CARDREADER_INTERNAL CARDREADER_SC8IN1 CARDREADER_MP35 CARDREADER_SMARGO CARDREADER_DB2COM CARDREADER_STAPI CARDREADER_STAPI5 CARDREADER_STINGER CARDREADER_DRECAS"
+@@ -24,7 +24,6 @@ CONFIG_WITH_LB=y
+ # CONFIG_CW_CYCLE_CHECK=n
+ # CONFIG_LCDSUPPORT=n
+ # CONFIG_LEDSUPPORT=n
+-# CONFIG_CLOCKFIX=n
+ # CONFIG_IPV6SUPPORT=n
+ # CONFIG_WITH_ARM_NEON=n
+ # CONFIG_WITH_SIGNING=n
+@@ -526,7 +525,6 @@ menu_addons() {
+ 		CW_CYCLE_CHECK		"CW Cycle Check"								$(check_test "CW_CYCLE_CHECK") \
+ 		LCDSUPPORT			"LCD support"									$(check_test "LCDSUPPORT") \
+ 		LEDSUPPORT			"LED support"									$(check_test "LEDSUPPORT") \
+-		CLOCKFIX			"Clockfix (disable on old systems!)"			$(check_test "CLOCKFIX") \
+ 		IPV6SUPPORT			"IPv6 support (experimental)"					$(check_test "IPV6SUPPORT") \
+ 		WITH_ARM_NEON		"ARM NEON (SIMD/MPE) support"					$(check_test "WITH_ARM_NEON") \
+ 		WITH_SIGNING		"Binary signing with X.509 certificate"			$(check_test "WITH_SIGNING") \
+diff --git a/module-webif-tpl.c b/module-webif-tpl.c
+index 395aaeb3dd2db75cf7c738dbe99c3414ddacdd4b..9217b701407a7b00c65db2a1ec501e0dea4eab8e 100644
+--- a/module-webif-tpl.c
++++ b/module-webif-tpl.c
+@@ -501,7 +501,6 @@ static const char *tpl_getUnparsedTpl_ref(const char *name, int8_t removeHeader,
+ 											check_conf(WITH_EXTENDED_CW, ptr2);
+ 											check_conf(WITH_NEUTRINO, ptr2);
+ 											check_conf(READ_SDT_CHARSETS, ptr2);
+-											check_conf(CLOCKFIX, ptr2);
+ 											check_conf(IPV6SUPPORT, ptr2);
+ 											check_conf(LCDSUPPORT, ptr2);
+ 											check_conf(LEDSUPPORT, ptr2);
+diff --git a/oscam-time.c b/oscam-time.c
+index 996c77b51e7cdca7865965ef3e672a1de1fa3fb2..b809b54f11f0145e3ed46343c21b78ca4b841931 100644
+--- a/oscam-time.c
++++ b/oscam-time.c
+@@ -1,10 +1,6 @@
+ #include "globals.h"
+ #include "oscam-time.h"
+ 
+-#if defined(CLOCKFIX)
+-struct timeval lasttime; // holds previous time to detect systemtime adjustments due to eg transponder change on dvb receivers
+-#endif
+-
+ int64_t comp_timeb(struct timeb *tpa, struct timeb *tpb)
+ {
+ 	return (int64_t)(((int64_t)(tpa->time - tpb->time) * 1000ull) + ((int64_t) tpa->millitm - (int64_t) tpb->millitm));
+@@ -129,18 +125,6 @@ void cs_ftime(struct timeb *tp)
+ {
+ 	struct timeval tv;
+ 	gettimeofday(&tv, NULL);
+-#if defined(CLOCKFIX)
+-	if (tv.tv_sec > lasttime.tv_sec || (tv.tv_sec == lasttime.tv_sec && tv.tv_usec >= lasttime.tv_usec)) // check for time issues!
+-	{
+-		lasttime = tv; // register this valid time
+-	}
+-	else
+-	{
+-		tv = lasttime;
+-		settimeofday(&tv, NULL); // set time back to last known valid time
+-		//fprintf(stderr, "*** WARNING: BAD TIME AFFECTING WHOLE OSCAM ECM HANDLING, SYSTEMTIME SET TO LAST KNOWN VALID TIME **** \n");
+-	}
+-#endif
+ 	tp->time = tv.tv_sec;
+ 	tp->millitm = tv.tv_usec / 1000;
+ }
+@@ -149,18 +133,6 @@ void cs_ftimeus(struct timeb *tp)
+ {
+ 	struct timeval tv;
+ 	gettimeofday(&tv, NULL);
+-#if defined(CLOCKFIX)
+-	if (tv.tv_sec > lasttime.tv_sec || (tv.tv_sec == lasttime.tv_sec && tv.tv_usec >= lasttime.tv_usec)) // check for time issues!
+-	{
+-		lasttime = tv; // register this valid time
+-	}
+-	else
+-	{
+-		tv = lasttime;
+-		settimeofday(&tv, NULL); // set time back to last known valid time
+-		//fprintf(stderr, "*** WARNING: BAD TIME AFFECTING WHOLE OSCAM ECM HANDLING, SYSTEMTIME SET TO LAST KNOWN VALID TIME **** \n");
+-	}
+-#endif
+ 	tp->time = tv.tv_sec;
+ 	tp->millitm = tv.tv_usec;
+ }
+@@ -292,18 +264,6 @@ void cs_gettime(struct timespec *ts)
+ {
+ 	struct timeval tv;
+ 	gettimeofday(&tv, NULL);
+-#if defined(CLOCKFIX)
+-	if (tv.tv_sec > lasttime.tv_sec || (tv.tv_sec == lasttime.tv_sec && tv.tv_usec >= lasttime.tv_usec)) // check for time issues!
+-	{
+-		lasttime = tv; // register this valid time
+-	}
+-	else
+-	{
+-		tv = lasttime;
+-		settimeofday(&tv, NULL); // set time back to last known valid time
+-		//fprintf(stderr, "*** WARNING: BAD TIME AFFECTING WHOLE OSCAM ECM HANDLING, SYSTEMTIME SET TO LAST KNOWN VALID TIME **** \n");
+-	}
+-#endif
+ 	ts->tv_sec = tv.tv_sec;
+ 	ts->tv_nsec = tv.tv_usec * 1000;
+ 	return;
+diff --git a/oscam.c b/oscam.c
+index 75598664fca61020cb2521a17c58cba3cd1b7bab..2d68e9e108c92a80b56963b2a9296078a103b890 100644
+--- a/oscam.c
++++ b/oscam.c
+@@ -462,7 +462,6 @@ static void write_versionfile(bool use_stdout)
+ 	write_conf(CW_CYCLE_CHECK, "CW Cycle Check support");
+ 	write_conf(LCDSUPPORT, "LCD support");
+ 	write_conf(LEDSUPPORT, "LED support");
+-	write_conf(CLOCKFIX, "Clockfix with realtime clock");
+ 	write_conf(IPV6SUPPORT, "IPv6 support");
+ #if defined(__arm__) || defined(__aarch64__)
+ 	write_conf(WITH_ARM_NEON, "ARM NEON (SIMD/MPE) support");

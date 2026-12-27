@@ -22,3 +22,5 @@ tests.bin.debug
 # Patch files
 *.patch
 *.diff
+# oscam-smod: but not the patch series
+!/patches-ahead/*.patch

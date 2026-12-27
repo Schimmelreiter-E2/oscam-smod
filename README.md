@@ -11,7 +11,7 @@ and
 Branches
 --------
 - `master` (default): Nagra CAK7 (Merlin) code exactly as in oscam-master. This is the recommended branch.
-- `oscam-smod-family-cak7`: like `master`, but with the Nagra CAK7 (Merlin) core frozen at the family forum patch as of December 2022 (`patches-ahead/0006-CAK7.patch`). Kept in sync with oscam-master in the same way, see below.
+- `oscam-smod-family-cak7`: like `master`, but with the Nagra CAK7 (Merlin) core frozen at the family forum patch as of December 2022 (`patches-ahead/0018-family-cak7.patch` in that branch). Kept in sync with oscam-master in the same way, see below.
 - `r11720-emu798`: old state of `master` (oscam r11720, emu 798), no longer updated
 
 The family CAK7 branch
@@ -41,6 +41,12 @@ Updating from oscam-master
 oscam-smod follows oscam-master via the oscam-emu mirror, which carries the emulator on top of it:
 
     scripts/git-up.sh
+
+Patches
+-------
+`patches-ahead/` holds oscam-smod as a series of patches for oscam-master: oscam-master with all of
+them is this tree, and oscam-master with the first one alone is OSCam with the modern WebIF. See
+[patches-ahead/README.md](patches-ahead/README.md).
 
 Wiki
 ----

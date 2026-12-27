@@ -1,7 +1,18 @@
-diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.css
---- oscam-svn.diff/webif/include/css.css	2022-12-30 18:49:11.491546893 +0100
-+++ oscam-svn-pull/webif/include/css.css	2022-12-30 18:47:59.557276215 +0100
-@@ -1,50 +1,20 @@
+Subject: modern-webif: the "Oscam Modern" look of the WebIF
+
+The style sheet of Gorgone's Oscam Modern, with the later changes that
+keep it in step with the WebIF of oscam-master. Only
+webif/include/css.css is touched: oscam-master with this patch alone is
+OSCam with the modern WebIF.
+---
+ webif/include/css.css | 1764 ++++++++++++++++++++++++++++++++++++++++++++++++++-------------------
+ 1 file changed, 1287 insertions(+), 477 deletions(-)
+
+diff --git a/webif/include/css.css b/webif/include/css.css
+index 375e9a5f545f6840076e82f7fbddd935fb2102b5..97154ab5348764ee1f1d4316e814017571289cab 100644
+--- a/webif/include/css.css
++++ b/webif/include/css.css
+@@ -1,112 +1,90 @@
 -/* Table of Content
 -=====================================
 -	# 1. RESET
@@ -33,11 +44,9 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 -	# 19. FILE MENU
 -	# 20. OTHER SETTINGS
 -===================================== */
--
 +/* ################################# GENERAL SETTINGS FOR DESKTOPS AND MOBILE ################################# */
  /* **************** 1. RESET  */
  * {margin:0;padding:0}
- 
  /* **************** 2. BASIC DIVISION PAGES */
  html,body,* html #wrapper {height:100%}
  #wrapper {position:relative;min-height:100%}
@@ -56,12 +65,13 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  	color:#000;
  	text-decoration:none
  }
-@@ -52,64 +22,71 @@
+ /* pre_shutdown.html */
  h4 {
  	font-size:18px;
- 	line-height:9px;
+-	line-height:1.3;
 -	margin:20px 0;
 -	color:#F00
++	line-height:9px;
 +	margin-top:20px;
 +	margin-bottom:20px;
 +	color:#AAA
@@ -116,14 +126,13 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +div.footer p {
 +	margin:5px
  }
- 
  /* **************** 4. LINKS */
  a {
  	text-decoration:none;
 +	color:#005BB2
  }
  a:link, a:visited, a:active {
--	color:#050840
+-	color:#000
 +	color:#005BB2
  }
  a:hover {
@@ -134,8 +143,8 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +a.debugl:link {
  	margin:0 1px
  }
--a.debugl:hover, a.debugs:hover, a.sizeml:hover, a.sizems:hover {
-+a.debugl:hover, a.debugs:hover{
+-a.debugl:hover, a.debugs:hover, a.debugls:hover, a.sizeml:hover, a.sizemls:hover {
++a.debugl:hover, a.debugs:hover, a.debugls:hover{
  	background-color:#A00;
  	color:#FFF
  }
@@ -149,7 +158,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  	background-color:#A00;
  	color:#FFF
  }
-@@ -123,10 +100,10 @@
+@@ -120,10 +98,10 @@ a.tooltip span,
  a.tooltip1 span {
  	display:none;
  	z-index:99;
@@ -160,9 +169,9 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 -	color:#F00
 +    color: red
  }
- a:hover span {
- 	display:block;
-@@ -140,11 +117,19 @@
+ a.tooltip:hover span,
+ a.tooltip1:hover span {
+@@ -138,11 +116,19 @@ a.tooltip1:hover span {
  	border:1px solid #000;
  	color:#000
  }
@@ -184,9 +193,9 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +td.subheadline a {
 +	text-decoration:none
  }
- span a {
- 	text-align:center
-@@ -152,71 +137,150 @@
+ td.statuscol14 a, td.statuscol16 a, td.subheadline a {
+ 	text-decoration:none
+@@ -153,68 +139,149 @@ span a {
  td.statuscol4 a,
  td.statuscol9 a,
  td.statuscol13 a {
@@ -202,7 +211,6 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 -form table a {
 -	cursor:pointer
 -}
--
  /* **************** 5. MAIN MENU */
 -#main {}
 +/* checkbox for show/hide main menu 
@@ -266,15 +274,15 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  }
  li.menu a,li.menu a:hover,
 -li.menu_selected a,li.menu_selected a:hover {
--	color:#050840
+-	color:#000
 +li.menu_selected a,li.menu_selected a:hover {}
 +
 +li.menu a {
 +	color:#B3B3B3
  }
--li.menu:hover, li.menu_selected, 
+-li.menu:hover, li.menu_selected,
 -li.configmenu:hover, li.configmenu_selected {
--	background-color:#DDD
+-	background-color:#e8e8e8;
 +li.menu:hover a {
 +	color:#F00423;
 +	transition:all 0.5s ease 0s
@@ -282,7 +290,6 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +li.menu_selected a {
 +	color: #F00423
  }
--
  /* **************** 6. SUBNAV */
 -#subnav {}
 +#subnav {
@@ -341,9 +348,10 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +}
  li.configmenu a, li.configmenu a:hover,
  li.configmenu_selected a, li.configmenu_selected a:hover {
+-	color:#000
 +	text-decoration:none;
 +	font-weight: 600;
- 	color:#050840
++	color:#050840
  }
 -/* entitlements.html, readerconfig.html and user_edit.html */
 -li.text_entitle {
@@ -359,7 +367,6 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +#nav li{
 +	position:relative
  }
- 
  /* **************** 7. TABLE */
  table {
  	border-spacing:1px;
@@ -368,9 +375,9 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +	margin-left:auto;
 +	margin-right:auto
  }
- 
  /* ------- STATUS ------- */
-@@ -230,19 +294,24 @@
+ /* status.html */
+@@ -227,57 +294,62 @@ table.status {
   * Table statususerinfo	- in status_userinfo.html
   * Table statuscacheexinfo	- in status_cacheexinfo.html
   */
@@ -383,7 +390,6 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +	margin-top:0px;
 +	margin-bottom:0px
  }
- 
  /* ------- CONFIG ------- */
  /* for all part in CONFIGURATION item */
  /* include readerconfig.html & user_edit.html */
@@ -400,9 +406,8 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +table.config:nth-child(2) td:first-child{
 +	width:auto;
  }
- 
  /* ------- READERS ------- */
-@@ -250,39 +319,39 @@
+ /* readers.html */
  table.readers {
  	width:100%
  }
@@ -442,15 +447,14 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 -td.readercol0 a img.icon,
 -td.usercol0 a img.icon {
 -	background-color:#0A0
--}
--td.readercol0 a:hover img.icon,
--td.usercol0 a:hover img.icon {
--	background-color:#00D814
 +table.statsbalance td.subheadline {
 +	background-color:#2F3133;
 +	color:#FFF;
 +	font-weight:bold;
-+}
+ }
+-td.readercol0 a:hover img.icon,
+-td.usercol0 a:hover img.icon {
+-	background-color:#F00
 +table.statsbalance td.subheadline a {
 +	color:#FF9700;
 +}
@@ -462,7 +466,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  }
  
  /* ------- USERS ------- */
-@@ -290,27 +359,30 @@
+@@ -285,26 +357,30 @@ td.usercol0 a:hover img.icon {
  table.users {
  	width:100%
  }
@@ -484,7 +488,6 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +	max-width:850px;
 +	margin-bottom:20px
  }
- 
  /* ------- SERVICES ------- */
  /* services.html */
 -#addnewservice,#servicesedit,table.configservices {
@@ -504,10 +507,11 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 -	text-align:left
 -}
 +table.configservices {}
- 
++
  /* ------- FAILBAN ------- */
  /* failban.html */
-@@ -322,55 +394,71 @@
+ table.failban {}
+@@ -315,17 +391,24 @@ table.cacheex, table#dataTable.stats {
  	width:80%
  }
  table#cachexstats {
@@ -518,27 +522,29 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 -	margin:20px auto 0
 +	margin-bottom:0px
  }
- 
  /* ------- OTHER TABLES ------- */
- /* for settings in configuration of readers and users */
--/* inline table in config, readerconfig.html & user_edit.html */
+-.invisible table {
+-	border-spacing:0;
++/* for settings in configuration of readers and users */
 +table.invisible {
-+	margin-left:0
-+}
- .invisible table {
- 	border-spacing:0; 
--	margin-left:0
+ 	margin-left:0
+ }
+-td.subservice {}
++.invisible table {
++	border-spacing:0; 
 +	margin-left:0;
 +}
 +table.invisible tr:hover td {
 +	background-color: #373F46 !important; 
 +	color: white !important
- }
- /* user_edit.html, readerconfig.html */
--td.subservice {}
++}
++/* user_edit.html, readerconfig.html */
  table.subservicetable {
  	width:100%;
- 	background-color:#FFF
+ 	background-color:#FFF;
+@@ -342,6 +425,13 @@ table.subservicetable th:first-child,
+ table.subservicetable td:first-child {
+ 	border-left:0
  }
 +/* help link readers/useredit/config.html */ 
 +table.config a,
@@ -546,9 +552,11 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +table.configreader a {
 +	cursor:pointer
 +}
- 
- /* **************** 8. TABLE TR */
- /* for entitlement of readers */
++
+ .invisible table tr,
+ .invisible table td {
+ 	background-color: transparent;
+@@ -401,54 +491,79 @@ tr.p:hover td {
  tr.e_valid td, tr.e_expired td, tr.e_header td {
  	font-family:"Courier New", monospace
  }
@@ -563,13 +571,13 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  tr.e_valid td {background-color:#E6FEBF}
  tr.e_expired td {background-color:#FFF3E7}
  /* rowcolors for users rows in unserconfig.html depend on status */
--tr.online td.usercol6 {background-color:#DDD}
+-tr.online td.usercol6 {background-color:#BFA}
  tr.online td {background-color:#BFA}
  tr.offline td {}
  tr.expired td {background-color:#FBA}
  tr.connected td {background-color:#FFA}
 -tr.r_undefined td {background-color:#FFA}
--tr.r_connected td {background-color:#BCFFAD}
+-tr.r_connected td {background-color:#BFA}
 -/* color of button for readers and user row in readers.html and userconfig.html*/
  tr.disabled td {}
  tr.disabled td:first-child img.icon,
@@ -599,12 +607,19 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  /* colors for status rows in status.html depend on status */
  tr.a td {background-color:#3F0}
  tr.c td {background-color:#F1F5E6}
-@@ -378,17 +466,42 @@
+ tr.s td, tr.l td,
  tr.n td,tr.h td {background-color:#E1E1EF}
  tr.r td {background-color:#FFF3E7}
- tr.p td, tr.scanusbsubhead td {background-color:#FDFBE1}
+-tr.p td {background-color:#FDFBE1}
+-tr.scanusbsubhead td {background-color:#EEE}
 -/* scanusb.html */
 -tr.scanusbsubhead {}
+-table.scanusb th {
+-	background-color: #DDD;
+-	color: #000;
+-	text-align: left;
+-	border-spacing:1px;
++tr.p td, tr.scanusbsubhead td {background-color:#FDFBE1}
 +tr.m td {background-color:#DBB}
 +
 +tr.s:hover td,
@@ -622,7 +637,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +table.configuser tr:nth-child(25):hover td {
 +	background-color: #D0D0D0;
 +	color: #333;
-+}
+ }
 +table.subservicetable tr:hover td {
 +	background-color: #373F46 !important;
 +	color: #FFF !important;
@@ -633,7 +648,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +	background:#009D00
 +
 +}
- 
++
  /* **************** 9. TABLE TH */
  th {
  	height:10px;
@@ -648,9 +663,9 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  }
  /* status_cacheexinfo.html, status_systeminfo.html, status_userinfo.html */
  th.nameinfo {
-@@ -396,60 +509,48 @@
+@@ -456,61 +571,50 @@ th.nameinfo {
  	text-align:left;
- 	background-color:#999
+ 	background-color:#AAA
  }
 -th .nameinfo_second {
 -	text-transform:none;
@@ -669,7 +684,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +}
  /* readerconfig.html */
  th.withservices, th.notservices, th.lbservices {}
- 
++
 +/* in readerconfig.html */
 +th.withservices, th.notservices, th.lbservices {}
 +th.withservices a, th.notservices a, th.lbservices a {color:#FFCB80 !important}
@@ -723,12 +738,16 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  }
  /* default alignment for all rows status.html/userconfig.html/readers.html */
  td.centered,
--td[class*='statuscol'],		/* shorthand notation td[class*='statuscol'] for  td.statuscol0 -  td.statuscol16 */
+-td[class*="statuscol"],		/* shorthand notation td[class*='statuscol'] for  td.statuscol0 -  td.statuscol16 */
+-td[class*="usercol"],		/* shorthand notation td[class*='usercol'] for  td.usercol0 -  td.usercol25 */
+-td[class*="readercol"] {	/* shorthand notation td[class*='readercol'] for  td.readercol0 -  td.readercol18 */
 +td[class*='statuscol'],    /* shorthand notation td[class*='statuscol'] for  td.statuscol0 -  td.statuscol16. */
- td[class*='usercol'],		/* shorthand notation td[class*='usercol'] for  td.usercol0 -  td.usercol25 */
- td[class*='readercol'] {	/* shorthand notation td[class*='readercol'] for  td.readercol0 -  td.readercol18 */
++td[class*='usercol'],		/* shorthand notation td[class*='usercol'] for  td.usercol0 -  td.usercol25 */
++td[class*='readercol'] {	/* shorthand notation td[class*='readercol'] for  td.readercol0 -  td.readercol18 */
  	text-align:center
-@@ -460,46 +561,84 @@
+ }
+ td.statuscol0 {
+@@ -519,45 +623,84 @@ td.statuscol0 {
  td.statuscol1 {
  	width:0
  }
@@ -753,8 +772,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +/* width of firstrow in config, readers and users */
 +.configfirstrow td:first-child {
 +	width:200px
- }
--
++}
 +.config tr:last-child:hover td,
 +.configuser tr:last-child:hover td,
 +.configreader tr:last-child:hover td,
@@ -793,7 +811,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +/*table.status #tbodyc tr:last-child td {
 +	border-bottom:1px;
 +	border-color: #000;
-+}
+ }
 +*/
  /* **************** 11. DIV */
 -/* Log status.html, livelog.html, file.html */
@@ -809,7 +827,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  	color:#666
  }
 -div.log {
--	margin:20px 0 0;
+-	margin:4px 0 0;
 -	padding:4px;
 -	max-height:300px;
 -	overflow:scroll;
@@ -819,7 +837,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +	font-family:"Courier New", monospace;
 +	text-align:left;
  	padding:2px;
--	background-color:#FFFDF5
+-	background-color:#FFF;
 +	border:1px dotted #AAA;
 +	background-color:#FFFDF5;
 +	color:#666
@@ -831,7 +849,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  	color:#FFF
  }
  /* message.html */
-@@ -510,18 +649,38 @@
+@@ -568,18 +711,38 @@ div.message {
  }
  /* file.html */
  div.filterform {
@@ -877,7 +895,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  }
  /* READERS and USERS items */
  div.groups {
-@@ -529,60 +688,69 @@
+@@ -587,40 +750,47 @@ div.groups {
  	overflow:hidden;
  	margin:0 auto;
  	text-align:center;
@@ -890,47 +908,49 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  div.footer {
 -	background-color:#EEE;
 -	border-top:3px solid #CCC
--}
--div.footer .top_link {
--	padding-left:12px;
--	position:absolute;
--	font-weight:bold;
--	bottom:5px;
--	left:7px;
--	z-index:0
 +	padding-bottom:5px;
 +	padding-top:5px;
 +	margin-bottom:0;
 +	margin-top:40px;
 +	background-color:#17191B;
 +	border-top:1px solid #000
- }
--div.footer .top_link a:before {
--	content:"\25b2";
--	font-weight:normal;
--	position:absolute;
--	left:1px
++}
 +div.footer ul {
 +	margin:5px
  }
- div.footer li {
--	margin:5px
+-div.footer .top_link {
+-	position:absolute;
+-	bottom:5px;
+-	right:10px;
+-	font-weight:bold
++div.footer li {
 +    color: #aaaaaa;
 +    text-shadow: 1px 1px 1px #000000;
-+}
+ }
+-div.footer .top_link a:after {
+-	content:" \25B2"
 +div.footer b {
 +	color:#999
  }
+-div.bottom_link {
+-	position:absolute;
+-	top:6px;
+-	right:10px;
+-	font-weight:bold
 +div.footer li.styleauthor b {
 +	color:#BD0000;
 +	text-shadow:1px 1px 1px #000
-+}
+ }
+-div.bottom_link a:after {
+-	content:" \25BC"
 +ul.textfooter {
 +	margin:5px 0
-+}
+ }
+-div.footer li {
+-	margin:5px
 +ul.textfooter,  ul.textfooter ul {
 +	list-style-type:none
-+}
+ }
 +/*ul.textfooter li {
 +	display:inline
 +}*/
@@ -944,9 +964,8 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  }
  /* debugmenu	- status_sdebug.html
   * logmenu		- file.html
- */
--div.debugmenu, div.logmenu, div.logsizemenu {
-+div.debugmenu, div.logmenu {
+@@ -628,89 +798,96 @@ div.info {
+ div.debugmenu, div.logmenu, div.logsizemenu {
  	font-size:12px;
  	line-height:16px;
 -	margin-top:10px
@@ -975,9 +994,8 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +.hidden {
  	display:none
  }
- 
-@@ -590,66 +758,75 @@
- /* texteditor in file.html */
+ /* **************** 12. TEXTAREA,SELECT,INPUT */
+ /* texteditor on file.html */
  textarea.editor {
  	font-size:11px;
 -	width:100%;
@@ -997,7 +1015,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 -/* textarea for config */
 +/* class for textarea */
  textarea.bt {
--	width:380px; 
+-	width:380px;
  	font-size:12px
  }
 -/* textarea for emm.html */
@@ -1096,7 +1114,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  }
  /* solution for align vertical checkbox with text */
  input[type=checkbox] {
-@@ -657,46 +834,44 @@
+@@ -718,45 +895,44 @@ input[type=checkbox] {
  	_vertical-align:middle;
  	margin-right:5px
  }
@@ -1115,7 +1133,6 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 -	color:#333;
 -	background-color:#F8F8F8
 -}
--
 -/* generaly hover settings for all buttons/submits */
 -input[type=button]:hover, input[type=submit]:hover {
 -	background-color:#F2F2F2;
@@ -1177,7 +1194,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  }
  /* only save button in config.html/readerconfig.html/services.html */
  td.configcolsave {
-@@ -705,41 +880,31 @@
+@@ -765,39 +941,30 @@ td.configcolsave {
  /* settings for first option in select
   * otherdropdown	- in script.html, menu.html
   */
@@ -1211,9 +1228,6 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 -	font-family:courier,monospace;
 -	border:1px dotted #AAA;
 -	white-space:pre
--}
--div.extract pre.script {
--	min-height: 100px
 +/* only for statusheadline button in status.html */
 +td.subheadline input[type="button"] {
 +	float:right;
@@ -1228,18 +1242,19 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +	background-color:#F8F8F8;
 +	cursor:pointer;
  }
- 
+-div.extract pre.script {
+-	min-height: 100px
++
 +td.subheadline input[type="button"]:hover {
 +	background:red;
 +	color:#FFF;
 +	-webkit-transition: all .01s ease-out; 
 +	-moz-transition: all .01s linear; 
 +	transition: all .01s linear
-+}
+ }
  /* **************** 13. IMAGE */
  /* generaly settings for images */
- img {
-@@ -747,11 +912,28 @@
+@@ -806,11 +973,28 @@ img {
  }
  /* for icons with following Action */
  img.icon {
@@ -1273,7 +1288,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  }
  /* statususericon	- in STATUS item
   * protoicon		- in STATUS, READERS item
-@@ -760,42 +942,56 @@
+@@ -819,40 +1003,54 @@ img.icon {
   */
  img.statususericon, img.protoicon,
  img.usericon, img.readericon {
@@ -1299,7 +1314,6 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +	 -webkit-transform: rotate(350deg);
 +	-moz-transform: rotate(350deg)
  }
- 
  td#out.centered img,
  td#in.centered img {
 -	margin:0 10px -2px
@@ -1307,7 +1321,6 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +	margin-right:10px;
 +	margin-left: 10px
  }
- 
  /* **************** 14. SPAN */
  /* module-webif.c and userconfig_notify.html */
 -span.span_notifier {
@@ -1349,7 +1362,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  }
  /* readerconfig_cccambit.html, user_edit_anticasc.html and user_edit_cccam.html */
  span.global_conf {
-@@ -804,17 +1000,26 @@
+@@ -861,16 +1059,25 @@ span.global_conf {
  	padding:4px;
  	color:blue
  }
@@ -1368,7 +1381,6 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +span.e_valid {
 +	background-color:#E6FEBF
  }
- 
  /* **************** 15. GRAPH */
  svg.graph {background-color:#F0F0F0;font-family:Arial;font-size:9px}
  rect.graph_bg {fill:white}
@@ -1378,7 +1390,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  text.graph_top_txt {text-anchor:end}
  text.graph_grid_txt {text-anchor:end;fill:gray}
  path.graph_grid {stroke-opacity:0.5;stroke-width:0.7px;stroke:gray}
-@@ -825,111 +1030,103 @@
+@@ -880,108 +1087,103 @@ path.graph_curve {stroke-opacity:0.8;stroke-width:0.7px;fill:none}
  	font-size:11px
  }
  .sortable {
@@ -1423,10 +1435,9 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 -.users tr.disabled .td-sorting,
 -.statsbalance .td-sorting {background-color: #D9D9D9}
 -.users tr.connected .td-sorting {background-color: #EAEA95}
--.users tr.online .td-sorting {background-color: #A6EA95}
--.users tr.online td.usercol6.td-sorting {background-color:#C8C8C8}
+-.users tr.online .td-sorting {background-color: #BFA}
 -.users tr.expired .td-sorting {background-color: #EAA69F}
- 
++
  /* **************** 17. POLLING */
  /*  for UL in logpoll.html */
  #livelog {
@@ -1520,7 +1531,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +div.colorPicker_hexWrap {width: 100%; float:left }
 +div.colorPicker_hexWrap label {font-size: 95%; color: #2F2F2F; margin: 5px 2px; width: 25%}
 +div.colorPicker_hexWrap input {margin: 5px 2px; padding: 0; font-size: 95%; border: 1px solid #000; width: 65%; }
- 
++
  div.colorPicker-swatch {
 -	height:12px;
 -	width:12px;
@@ -1539,7 +1550,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  }
  /* User-Page polling */
  #inc,#polling,#dec,.regexbutton {
-@@ -1005,32 +1202,32 @@
+@@ -1056,32 +1258,32 @@ input.pintervall {
  	position:absolute;
  	width: 150px;
  	height: 90px;
@@ -1572,7 +1583,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 -	margin:2px;
 -	display:inline-block;
 -	position:relative;
--	background-color:#AEAEAE;
+-	background-color:green;
 -	vertical-align:baseline
 +	width: 5px;
 +	margin: 2px;
@@ -1581,9 +1592,9 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +	background-color: #aeaeae;
 +	vertical-align: baseline;
  }
- 
  /* **************** 19. FILE MENU */
-@@ -1051,58 +1248,664 @@
+ /* For filemenu - change dropdown menu */
+@@ -1101,62 +1303,669 @@ div.bar {
  	opacity:1;
  	filter:alpha(opacity=100)
  }
@@ -1623,7 +1634,6 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
  #nav li:hover ul.dropdown_nav {
  	display:block
  }
--
 +#nav li ul.dropdown_nav li a:hover {
 +	color:#F00423;
 +	background:none
@@ -1640,6 +1650,9 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +#nav li.configmenu:last-child:hover a.drop {
 +	background-color:#DDD
 +}
+ a[title*="expdate"] {
+ 	color: red;
+ }
  /* **************** 20. OTHER SETTINGS */
 -/* iPhone */
 -@media
@@ -1751,7 +1764,9 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +/* **************** 1. BASIC DIVISION PAGES */
 +	#content {
 +		padding:100px 8px 300px
-+	}
+ 	}
+-	textarea.editor {
+-		height:508px
 +
 +/* **************** 2. BASIC SETTINGS - BODY,P,H4 */
 +/* pre_shutdown.html */
@@ -1954,12 +1969,12 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +	ul.textfooter ul li,ul.textfooter ul li:last-child {
 +		display: list-item;
 +		list-style-type: square
- 	}
++	}
 +	ul.textfooter ul {
 +		text-align:left;
 +		margin:auto;
 +		width:60%
-+	}
+ 	}
 +	li.developed {
 +		font-size:1.3em
 +	}
@@ -1977,8 +1992,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +			padding:6px
 +		}
 +	/* texteditor in file.html */
- 	textarea.editor {
--		height:508px
++	textarea.editor {
 +			width:90%
 +		}
 +
@@ -1993,7 +2007,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +			position: absolute;
 +			top: -9999px;
 +			left: -9999px;
-  	}
++ 	}
 +		
 +		table.readers tr { border: 1px solid #ccc; }
 +		
@@ -2234,7 +2248,7 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +}
 +.colorPicker_def_fcolor {
 +	color:#00F
-+}
+ }
 +div.colorPicker-picker {
 +	height:16px;
 +	width:16px;
@@ -2255,11 +2269,11 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +	background-color:#EFEFEF;
 +	padding:2px;
 +	z-index:9999
- }
++}
 +div.colorPicker_hexWrap {width:100%;float:left}
 +div.colorPicker_hexWrap label {font-size:95%;color:#2F2F2F;margin:5px 2px;width:25%}
 +div.colorPicker_hexWrap input {margin:5px 2px;padding:0;font-size:95%;border:1px solid #000;width:65%}
- 
++
 +div.colorPicker-swatch {
 +	height:12px;
 +	width:12px;
@@ -2270,54 +2284,12 @@ diff -Nur oscam-svn.diff/webif/include/css.css oscam-svn-pull/webif/include/css.
 +	line-height:12px
 +}
 +#regex{margin-bottom: 20px; padding-bottom: 10px; margin-top: -10px;}
-+#logsizemenu{margin-top: -25px; margin-bottom: 5px;}
-\ Kein Zeilenumbruch am Dateiende.
-diff -Nur oscam-svn.diff/webif/logpage/logpage.html oscam-svn-pull/webif/logpage/logpage.html
---- oscam-svn.diff/webif/logpage/logpage.html	2022-12-30 18:49:11.843538431 +0100
-+++ oscam-svn-pull/webif/logpage/logpage.html	2022-12-30 18:19:50.069583999 +0100
-@@ -18,20 +18,26 @@
- ##TPLBODY##
- ##TPLMENU##
- <DIV ID="subnav">
--	<UL ID="nav"><LI></LI></UL>
-+	<UL ID="nav">
-+		<LI>
-+			<a href="#" download="log.txt" id="savelog"><input type="submit" value="Save Log" title="Save Log"></a>
-+			<input ID="showhidesettings" type="submit" value="Show Settings" title="Show/Hide Settings">
-+			<input ID="stoplog" type="submit" value="Stop Log" title="Stop/Start Log">
-+		</LI>
-+	</UL>
- </DIV>
--##TPLMESSAGE##
--	<DIV ID="livelog">
--		<UL ID="livelogdata" title="Scroll stopped, because mouse stands over log-window !!!"></UL>
--	</DIV>
- 	<DIV ID="regex">
--		<P class="regexdata_nav" id="save"><a href="#" download="log.txt" id="savelog"><input type="submit" value="Save Log" title="Save Log"></a><input ID="showhidesettings" type="submit" value="Show Settings" title="Show/Hide Settings"><input ID="stoplog" type="submit" value="Stop Log" title="Stop/Start Log"></P>
-+		<P class="regexdata_nav"></P>
- 		<DIV ID="regexdata" style="display:none;">
- ##LOG_DEBUGMENU##
--##LOG_SIZEMENU##
- 			<UL ID="regexdatainput">
- 				<LI class="regexdata_save"><input ID="regexreset" type="submit" value="Reset all" title="Reset all"><input ID="regexok" type="submit" value="Save" title="Save">&nbsp<button class="regexbutton" id="del1regex" title="Delete one row">&minus;</button><button class="regexbutton" id="add1regex" title="Add one row">+</button></LI>
- 			</UL>
- 		</DIV>
- 	</DIV>
-+##LOG_SIZEMENU##
-+##TPLMESSAGE##
-+	<DIV ID="livelog">
-+		<UL ID="livelogdata" title="Scroll stopped, because mouse stands over log-window !!!"></UL>
-+	</DIV>
- ##TPLFOOTER##
-diff -Nur oscam-svn.diff/webif/status/status.html oscam-svn-pull/webif/status/status.html
---- oscam-svn.diff/webif/status/status.html	2022-12-30 18:49:11.831538720 +0100
-+++ oscam-svn-pull/webif/status/status.html	2022-12-30 18:44:33.314234246 +0100
-@@ -19,7 +19,7 @@
- </div>
- <DIV ID="subnav">
- 	<UL ID="nav">
--		<LI><B>##HTTPOSCAMLABEL## r##CS_SVN_VERSION##</B></LI>
-+		<LI CLASS="configmenu"><A HREF="http://www.streamboard.tv/oscam-addons/timeline" TARGET="_blank"><B>Oscam Modern ##CS_SVN_VERSION##</B></LI>
- 		<LI CLASS="configmenu"><A HREF="https://trac.streamboard.tv/oscam/timeline" TARGET="_blank">Timeline</A></LI>
- 		<LI CLASS="configmenu"><A HREF="#statusfooter">Status</A></LI>
- ##TPLPOLLINGSET##
+ /* **************** WIKI HELP POPUP */
+ #wikiPopup {
+ 	display:none;
+@@ -1299,4 +2108,5 @@ a.wiki-active {
+ 	outline:2px solid #ffcc00;
+ 	position:relative;
+ 	z-index:2
++
+ }

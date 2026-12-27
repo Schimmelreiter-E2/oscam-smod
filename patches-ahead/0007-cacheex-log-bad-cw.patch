@@ -1,35 +1,18 @@
-diff -Nur oscam-svn-modern-zeroconf-emu-icam-sogno-cak7-smod-ncam-cccam/module-cacheex.c oscam-svn-modern-zeroconf-emu-icam-sogno-cak7-smod-ncam-cccam-cex1/module-cacheex.c
---- oscam-svn-modern-zeroconf-emu-icam-sogno-cak7-smod-ncam-cccam/module-cacheex.c	2022-12-30 18:47:32.977915175 +0100
-+++ oscam-svn-modern-zeroconf-emu-icam-sogno-cak7-smod-ncam-cccam-cex1/module-cacheex.c	2022-12-31 14:35:33.515464287 +0100
-@@ -822,6 +822,27 @@
- 	return 0;
- }
- 
-+// check if sky_ger 64 bit CW has valid checksum bytes and therefore is probably invalid
-+uint8_t check_nds_cwex(ECM_REQUEST *er)
-+{
-+	uint8_t k, csum;
-+	uint8_t hit = 0;
-+	uint8_t oe = checkCWpart(er->cw, 0) ? 0 : 8;
-+	for(k = 0; k < 8; k += 4)
-+	{
-+		csum = ((er->cw[k + oe] + er->cw[k + oe + 1] + er->cw[k + oe + 2]) & 0xff);
-+		if(er->cw[k + oe + 3] == csum)
-+		{
-+			hit++;
-+		}
-+	}
-+	if(hit > 1)
-+	{
-+		return 1;
-+	}
-+	return 0;
-+}
-+
- static int32_t cacheex_add_to_cache_int(struct s_client *cl, ECM_REQUEST *er, int8_t csp)
- {
- 	if(er->rc >= E_NOTFOUND) { return 0; }
-@@ -921,6 +942,33 @@
+Subject: cacheex: log control words for Videoguard that are probably bad
+
+A control word for Videoguard that comes in by cache exchange and does
+not pass check_nds_cwex() is logged (debug level cacheex) together with
+the reader or user it came from. A cacheex reader with dropbadcws drops
+it.
+---
+ module-cacheex.c | 27 +++++++++++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+
+diff --git a/module-cacheex.c b/module-cacheex.c
+index ab96a90f1d3785c54db37ce39ace4378784c4834..ce90253c5a8958e8bebaf22499baddce07f4c13f 100644
+--- a/module-cacheex.c
++++ b/module-cacheex.c
+@@ -1033,6 +1033,33 @@ static int32_t cacheex_add_to_cache_int(struct s_client *cl, ECM_REQUEST *er, in
  	}
  #endif
  

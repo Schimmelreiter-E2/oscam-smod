@@ -1,0 +1,673 @@
+Subject: ncam-cccam: readers from a CCcam.cfg, keepalive interval, Newbox and Hellboy
+
+Taken from NCam and reworked:
+
+- cccfgfile in [cccam]: readers are made for the C:, N:, L: and R: lines
+  of a CCcam.cfg at every start. They are not written to oscam.server;
+  a reader that oscam.server defines as well is taken from there. The
+  file can be edited in the WebIF (Files).
+- reader option ccckeepaliveping: the seconds a reader must have sent
+  nothing before it sends a keepalive (0 = with every idle check)
+- servers that are Newbox or Multics Hellboy are recognised and shown
+  as such in the WebIF
+
+Needs the patch oscam-emu (file menu of the WebIF).
+---
+ globals.h                                     |   3 +
+ module-cccam-data.h                           |   6 +-
+ module-cccam.c                                |  87 ++++++++++++++++++--
+ module-cccam.h                                |   5 ++
+ module-webif.c                                |  21 +++--
+ oscam-config-global.c                         |   6 +-
+ oscam-config-reader.c                         |  28 ++++++-
+ oscam-config.c                                | 203 +++++++++++++++++++++++++++++++++++++++++++++-
+ oscam-config.h                                |   1 +
+ webif/config/cccam.html                       |   1 +
+ webif/files/menu.html                         |   3 +-
+ webif/files/menu_softcamkey.html              |   2 +-
+ webif/readerconfig/readerconfig_cccambit.html |   2 +-
+ 13 files changed, 344 insertions(+), 24 deletions(-)
+
+diff --git a/globals.h b/globals.h
+index 23ca6472a8627eebf18f5ac6b7b245e306b521b1..93c1398ebf7f1bed857a17b16799b278d28202dc 100644
+--- a/globals.h
++++ b/globals.h
+@@ -1828,10 +1828,12 @@ struct s_reader										// contains device info, reader info and card info
+ 	int8_t			cc_want_emu;					// Schlocke: Client want to have EMUs, 0 - NO; 1 - YES
+ 	uint32_t		cc_id;
+ 	int8_t			cc_keepalive;
++	int8_t			cc_keepaliveping;				// seconds without sending anything before a keepalive is sent (0 = with every idle check)
+ 	int8_t			cc_hop;							// For non-cccam reader: hop for virtual cards
+ 	int8_t			cc_reshare;
+ 	int32_t			cc_reconnect;					// reconnect on ecm-request timeout
+ #endif
++	int8_t			from_cccam_cfg;					// created from cccam.cfg
+ 	int8_t			tcp_connected;
+ 	int32_t			tcp_ito;						// inactivity timeout
+ 	int32_t			tcp_rto;						// reconnect timeout
+@@ -2402,6 +2404,7 @@ struct s_config
+ 	uint8_t			cc_fixed_nodeid[8];
+ 	uint32_t		cc_recv_timeout;				// The poll() timeout parameter in ms. Default: DEFAULT_CC_RECV_TIMEOUT (2000 ms).
+ #endif
++	char			*cc_cfgfile;					// CCcam.cfg file path
+ #ifdef MODULE_GBOX
+ 	#define			GBOX_MY_VERS_DEF		0x2A
+ 	#define			GBOX_MY_CPU_API_DEF	0x61
+diff --git a/module-cccam-data.h b/module-cccam-data.h
+index ca4d865ebed7512c32a652de2017b8d69169c8e3..194973894cd8ce00a0052b71958caf190fbe19ce 100644
+--- a/module-cccam-data.h
++++ b/module-cccam-data.h
+@@ -232,9 +232,13 @@ struct cc_data
+ 	LLIST *extended_ecm_idx;
+ 
+ 	// multics detection
+-	int8_t multics_mode;
++	int8_t multics_mode; // 1 = seed seen, 2 = multics confirmed, 3 = multics "hellboy" confirmed
+ 	int8_t multics_version[2];
+ 
++	// newbox detection (taken from NCam)
++	int8_t newbox_mode; // 1 = seed seen, 2 = newbox confirmed
++	uint8_t newbox_version[2];
++
+ 	// stats:
+ 	int32_t num_hop1;
+ 	int32_t num_hop2;
+diff --git a/module-cccam.c b/module-cccam.c
+index 2f287c2601481c606792eebfd50d454e922adf35..a2caadf75dd3b13ffc5c7d6937cc3c48f99b6f69 100644
+--- a/module-cccam.c
++++ b/module-cccam.c
+@@ -31,6 +31,31 @@ static const char *cmd05_mode_name[] = { "UNKNOWN", "PLAIN", "AES", "CC_CRYPT",
+ // Mode names for CMD_0C command
+ static const char *cmd0c_mode_name[] = { "NONE", "RC6", "RC4", "CC_CRYPT", "AES", "IDEA" };
+ 
++const char *cc_msg_name[]={"MSG_CLI_DATA","MSG_CW_ECM","MSG_EMM_ACK","MSG_VALUE_03",
++			    "MSG_CARD_REMOVED","MSG_CMD_05","MSG_KEEPALIVE","MSG_NEW_CARD",
++			    "MSG_SRV_DATA","MSG_VALUE_09","MSG_NEW_CARD_SIDINFO","MSG_CW_NOK1",
++			    "MSG_CW_NOK2","MSG_NO_HEADER"};
++
++char * cc_get_msgname(uint32_t msg,char *result,uint32_t len){
++	if(msg <= 0x09)
++		return (char*)cc_msg_name[msg];
++	else if(msg == 0x0f)
++		return (char*)cc_msg_name[10];
++	else if(msg == 0xfe)
++		return (char*)cc_msg_name[11];
++	else if(msg == 0xff)
++		return (char*)cc_msg_name[12];
++	else if(msg == 0xffff)
++		return (char*)cc_msg_name[13];
++	else if(msg>=0x0a && msg<=0x0e){
++		snprintf(result,len,"MSG_CMD_%02x",msg);
++		return result;
++	}else{
++		snprintf(result,len,"MSG_VALUE_%02x",msg);
++		return result;
++	}
++}
++
+ uint8_t cc_node_id[8];
+ 
+ int32_t cc_cli_connect(struct s_client *cl);
+@@ -1013,8 +1038,8 @@ int32_t cc_send_cli_data(struct s_client *cl)
+ 	memcpy(buf + 29, rdr->cc_version, sizeof(rdr->cc_version)); // cccam version (ascii)
+ 	memcpy(buf + 61, rdr->cc_build, sizeof(rdr->cc_build)); // build number (ascii)
+ 
+-	// multics seed already detected, now send multics 'WHO' for getting and confirming multics server
+-	if(cc->multics_mode == 1)
++	// multics or newbox seed already detected, now send multics 'WHO' for getting and confirming the server
++	if(cc->multics_mode == 1 || cc->newbox_mode == 1)
+ 	{
+ 		memcpy(buf + 57, "W", 1);
+ 		memcpy(buf + 58, "H", 1);
+@@ -2349,6 +2374,13 @@ void cc_idle(void)
+ 				cl->cacheex_aio_checked = 1;
+ 			}
+ #endif
++		// smod: ccckeepaliveping - a keepalive is due only after that many seconds
++		// in which nothing was sent (this is checked about every 12 seconds)
++		if(rdr->cc_keepaliveping > 0 && rdr->last_s && llabs(now - rdr->last_s) < rdr->cc_keepaliveping)
++		{
++			return;
++		}
++
+ 		if(cc_cmd_send(cl, NULL, 0, MSG_KEEPALIVE) > 0)
+ 		{
+ 			cs_log_dbg(D_READER, "cccam: keepalive");
+@@ -2724,8 +2756,8 @@ int32_t cc_parse_msg(struct s_client *cl, uint8_t *buf, int32_t l)
+ 		return -1;
+ 	}
+ 
+-	cs_log_dbg(cl->typ == 'c' ? D_CLIENT : D_READER, "%s parse_msg=%d", getprefix(), buf[1]);
+-
++	char msgname[250];
++	cs_log_dbg(cl->typ == 'c' ? D_CLIENT : D_READER, "%s parse_msg=%s", getprefix(), cc_get_msgname(buf[1],msgname,sizeof(msgname)));
+ 	uint8_t *data = buf + 4;
+ 
+ 	if(l < 4)
+@@ -2778,10 +2810,28 @@ int32_t cc_parse_msg(struct s_client *cl, uint8_t *buf, int32_t l)
+ 				// multics server response
+ 				if(data[33] == 'M' && data[34] == 'C' && data[35] == 'S')
+ 				{
+-					cc->multics_mode = 2; // multics server finaly confirmed.
+-					cc->multics_version[0] = data[37];
+-					cc->multics_version[1] = data[38];
+-					cs_log_dbg(D_READER, "multics detected: %s!", getprefix());
++					if(data[31] == 'H' && data[32] == 'B') // multics "hellboy" (taken from NCam)
++					{
++						cc->multics_mode = 3;
++						cc->multics_version[0] = data[29];
++						cc->multics_version[1] = data[30];
++						cs_log_dbg(D_READER, "multics hellboy detected: %s!", getprefix());
++					}
++					else
++					{
++						cc->multics_mode = 2; // multics server finaly confirmed.
++						cc->multics_version[0] = data[37];
++						cc->multics_version[1] = data[38];
++						cs_log_dbg(D_READER, "multics detected: %s!", getprefix());
++					}
++				}
++				// newbox server response (taken from NCam)
++				else if(data[33] == 'N' && data[34] == 'B' && data[35] == 'x')
++				{
++					cc->newbox_mode = 2; // newbox server finally confirmed
++					cc->newbox_version[0] = data[37];
++					cc->newbox_version[1] = data[38];
++					cs_log_dbg(D_READER, "newbox detected: %s!", getprefix());
+ 				}
+ 
+ 				cs_writeunlock(__func__, &cc->cards_busy);
+@@ -4711,11 +4761,25 @@ int32_t cc_cli_connect(struct s_client *cl)
+ 	uint8_t b = data[4] + (data[5] ^ 'C') + data[6];
+ 	uint8_t c = data[8] + data[9] + (data[10] ^ 'S');
+ 
++	// detect newbox seed (taken from NCam)
++	uint8_t d = (data[0] ^ 'N') + data[1] + data[2];
++	uint8_t e = data[4] + (data[5] ^ 'B') + data[6];
++	uint8_t f = data[8] + data[9] + (data[10] ^ 'x');
++
++	// a new connection: what the last one found out about the server no longer counts
++	cc->multics_mode = 0;
++	cc->newbox_mode = 0;
++
+ 	if((a == data[3]) && (b == data[7]) && (c == data[11]))
+ 	{
+ 		cc->multics_mode = 1; // detected multics seed
+ 		cs_log_dbg(D_READER, "multics seed detected: %s", rdr->label);
+ 	}
++	else if((d == data[3]) && (e == data[7]) && (f == data[11]))
++	{
++		cc->newbox_mode = 1; // detected newbox seed
++		cs_log_dbg(D_READER, "newbox seed detected: %s", rdr->label);
++	}
+ 
+ 	cc_xor(data); // XOR init bytes with 'CCcam'
+ 
+@@ -5067,7 +5131,12 @@ bool cccam_client_extended_mode(struct s_client *cl)
+ 
+ bool cccam_client_multics_mode(struct s_client *cl)
+ {
+-	return cl && cl->cc && ((struct cc_data *)cl->cc)->multics_mode == 2;
++	return cl && cl->cc && ((struct cc_data *)cl->cc)->multics_mode >= 2;
++}
++
++bool cccam_client_newbox_mode(struct s_client *cl)
++{
++	return cl && cl->cc && ((struct cc_data *)cl->cc)->newbox_mode == 2;
+ }
+ 
+ static int32_t compare_cards_by_hop(struct cc_card **pcard1, struct cc_card **pcard2)
+diff --git a/module-cccam.h b/module-cccam.h
+index df1b730b6a7b4dd3df5593628b05e00e59a7c3de..5d67fdec4d36b97d3cd058aaadd5a52450367374 100644
+--- a/module-cccam.h
++++ b/module-cccam.h
+@@ -29,6 +29,7 @@ bool cccam_forward_origin_card(ECM_REQUEST *er);
+ bool cccam_snprintf_cards_stat(struct s_client *cl, char *emmtext, size_t emmtext_sz);
+ bool cccam_client_extended_mode(struct s_client *cl);
+ bool cccam_client_multics_mode(struct s_client *cl);
++bool cccam_client_newbox_mode(struct s_client *cl);
+ #else
+ static inline bool cccam_forward_origin_card(ECM_REQUEST *UNUSED(er))
+ {
+@@ -46,6 +47,10 @@ static inline bool cccam_client_multics_mode(struct s_client *UNUSED(cl))
+ {
+ 	return false;
+ }
++static inline bool cccam_client_newbox_mode(struct s_client *UNUSED(cl))
++{
++	return false;
++}
+ #endif
+ 
+ #endif
+diff --git a/module-webif.c b/module-webif.c
+index 9542203ef1f7f703bae2690b06cee2cffc2cef6e..fee0049760d8f085fc4ace82869125f18dd83fff 100644
+--- a/module-webif.c
++++ b/module-webif.c
+@@ -272,9 +272,10 @@ static void tpl_add_group_limit_vars(struct templatevars *vars)
+ #define MNU_GBX_FSTAINF     27
+ #define MNU_GBX_FEXPINF     28
+ #define MNU_GBX_INFOLOG     29
+-#define MNU_CFG_FSOFTCAMKEY 30
++#define MNU_CFG_CCCAMCFG    30
++#define MNU_CFG_FSOFTCAMKEY 31
+ 
+-#define MNU_CFG_TOTAL_ITEMS 31 // sum of items above. Use it for "All inactive" in function calls too.
++#define MNU_CFG_TOTAL_ITEMS 32 // sum of items above. Use it for "All inactive" in function calls too.
+ 
+ static void set_status_info_var(struct templatevars *vars, char *varname, int no_data, char *fmt, double value)
+ {
+@@ -1614,6 +1615,9 @@ static char *send_oscam_config_cccam(struct templatevars *vars, struct uriparams
+ 
+ 	tpl_addVar(vars, TPLADD, "STEALTH", (cfg.cc_stealth == 1) ? "checked" : "");
+ 
++	if (cfg.cc_cfgfile)
++		tpl_printf(vars, TPLADD, "CCCFGFILE", "%s", cfg.cc_cfgfile);
++
+ 	tpl_printf(vars, TPLADD, "TMP", "MINIMIZECARDSELECTED%d", cfg.cc_minimize_cards);
+ 	tpl_addVar(vars, TPLADD, tpl_getVar(vars, "TMP"), "selected");
+ 
+@@ -3361,6 +3365,7 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
+ 	tpl_printf(vars, TPLADD, "CCCRESHARE",   "%d", rdr->cc_reshare);
+ 	tpl_printf(vars, TPLADD, "RESHARE",      "%d", cfg.cc_reshare);
+ 	tpl_printf(vars, TPLADD, "CCCRECONNECT", "%d", rdr->cc_reconnect);
++	tpl_printf(vars, TPLADD, "CCCKEEPALIVEPING",   "%d", rdr->cc_keepaliveping);
+ 
+ 	if(rdr->cc_want_emu)
+ 		{ tpl_addVar(vars, TPLADD, "CCCWANTEMUCHECKED", "checked"); }
+@@ -4423,7 +4428,12 @@ static void webif_add_client_proto(struct templatevars *vars, struct s_client *c
+ 			tpl_printf(vars, TPLADD, "CLIENTPROTOSORT", "%s (%s-%s)", proto, enc_ver, enc_bld);
+ 			if(is_multics)
+ 			{
+-				tpl_printf(vars, TPLADD, "CLIENTPROTOTITLE", "Multics, revision r%d", cc->multics_version[0] | (cc->multics_version[1] << 8));
++				tpl_printf(vars, TPLADD, "CLIENTPROTOTITLE", "Multics%s, revision r%d", cc->multics_mode == 3 ? " Hellboy" : "",
++					(uint8_t)cc->multics_version[0] | ((uint8_t)cc->multics_version[1] << 8));
++			}
++			else if(cccam_client_newbox_mode(cl))
++			{
++				tpl_printf(vars, TPLADD, "CLIENTPROTOTITLE", "Newbox, revision r%d", cc->newbox_version[0] | (cc->newbox_version[1] << 8));
+ 			}
+ #if defined(CS_CACHEEX_AIO) && defined(CS_CACHEEX)
+ 			else if(aio_state)
+@@ -4442,7 +4452,7 @@ static void webif_add_client_proto(struct templatevars *vars, struct s_client *c
+ 				char picon_name[64];
+ 				if(is_multics)
+ 				{
+-					int32_t mrev = cc->multics_version[0] | (cc->multics_version[1] << 8);
++					int32_t mrev = (uint8_t)cc->multics_version[0] | ((uint8_t)cc->multics_version[1] << 8);
+ 					snprintf(picon_name, sizeof(picon_name), "%s_r_%d", picon_proto, mrev);
+ 					if(picon_exists(picon_name))
+ 					{
+@@ -8168,8 +8178,9 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
+ 		{ "expired.info",    MNU_GBX_FEXPINF,   FTYPE_GBOX },     // id 28
+ 		{ "info.log",        MNU_GBX_INFOLOG,   FTYPE_GBOX },     // id 29
+ #endif
++		{ "CCcam.cfg",       MNU_CFG_CCCAMCFG,  FTYPE_CONFIG },   // id 30
+ #ifdef WITH_EMU
+-		{ "SoftCam.Key",     MNU_CFG_FSOFTCAMKEY,FTYPE_CONFIG },  // id 30
++		{ "SoftCam.Key",     MNU_CFG_FSOFTCAMKEY,FTYPE_CONFIG },  // id 31
+ #endif
+ 		{ NULL, 0, 0 },
+ 	};
+diff --git a/oscam-config-global.c b/oscam-config-global.c
+index 4da0772ae2a735e59f6d2579d8a6f8e7961b4a46..aa6e8e56a7a8868202ec9037a0eaf523a21da465 100644
+--- a/oscam-config-global.c
++++ b/oscam-config-global.c
+@@ -1032,10 +1032,14 @@ static const struct config_list cccam_opts[] =
+ 	DEF_OPT_INT8("minimizecards"      , OFS(cc_minimize_cards)     , 0),
+ 	DEF_OPT_INT8("keepconnected"      , OFS(cc_keep_connected)     , 1),
+ 	DEF_OPT_UINT32("recv_timeout"     , OFS(cc_recv_timeout)       , DEFAULT_CC_RECV_TIMEOUT),
++	DEF_OPT_STR("cccfgfile"           , OFS(cc_cfgfile)            , NULL),
+ 	DEF_LAST_OPT
+ };
+ #else
+-static const struct config_list cccam_opts[] = { DEF_LAST_OPT };
++static const struct config_list cccam_opts[] = {
++	DEF_OPT_STR("cccfgfile"           , OFS(cc_cfgfile)            , NULL),
++	DEF_LAST_OPT
++};
+ #endif
+ 
+ #ifdef MODULE_PANDORA
+diff --git a/oscam-config-reader.c b/oscam-config-reader.c
+index c1843ce239676126bf04e241eb8f5ea728c90aac..168733c957a168fb95c3e768153eb079da86ae5d 100644
+--- a/oscam-config-reader.c
++++ b/oscam-config-reader.c
+@@ -1441,6 +1441,7 @@ static const struct config_list reader_opts[] =
+ 	DEF_OPT_INT8("cccreshare"                     , OFS(cc_reshare),                      DEFAULT_CC_RESHARE),
+ 	DEF_OPT_INT32("cccreconnect"                  , OFS(cc_reconnect),                    DEFAULT_CC_RECONNECT),
+ 	DEF_OPT_INT8("ccchop"                         , OFS(cc_hop),                          0),
++	DEF_OPT_INT8("ccckeepaliveping"               , OFS(cc_keepaliveping),                0),
+ #endif
+ #ifdef MODULE_GHTTP
+ 	DEF_OPT_UINT8("use_ssl"                       , OFS(ghttp_use_ssl),                   0),
+@@ -1558,7 +1559,7 @@ static bool reader_check_setting(const struct config_list *UNUSED(clist), void *
+ 	static const char *cccam_settings[] =
+ 	{
+ 		"cccversion", "cccmaxhops", "cccmindown", "cccwantemu", "ccckeepalive",
+-		"cccreconnect",
++		"cccreconnect", "ccckeepaliveping",
+ 		0
+ 	};
+ 	// Special settings for CCCAM
+@@ -1652,10 +1653,13 @@ static int32_t load_readerdb(LLIST **out_readers)
+ 		return 1;
+ 	}
+ 
++	if(cfg.cc_cfgfile) // smod: readers from CCcam.cfg
++		{ read_cccamcfg(readers); }
++
+ 	struct s_reader *rdr;
+ 	if(!cs_malloc(&rdr, sizeof(struct s_reader)))
+ 	{
+-		ll_destroy(&readers);
++		free_reader_list(&readers);
+ 		NULLFREE(token);
+ 		fclose(fp);
+ 		return 1;
+@@ -1697,6 +1701,24 @@ static int32_t load_readerdb(LLIST **out_readers)
+ 	}
+ 	NULLFREE(token);
+ 	LL_ITER itr = ll_iter_create(readers);
++	while((rdr = ll_iter_next(&itr)) && rdr->from_cccam_cfg) // smod: drop CCcam.cfg readers also defined in oscam.server
++	{
++		struct s_reader *rdr2;
++		LL_ITER iter = ll_iter_create(readers);
++		while((rdr2 = ll_iter_next(&iter)))
++		{
++			if(rdr != rdr2 && !strcmp(rdr->device, rdr2->device)
++			   && rdr->r_port == rdr2->r_port && !strcmp(rdr->r_usr, rdr2->r_usr)
++			   && !strcmp(rdr->r_pwd, rdr2->r_pwd))
++			{
++				rdr = ll_iter_remove(&itr);
++				free_reader(rdr);
++				break;
++			}
++		}
++	}
++
++	itr = ll_iter_create(readers);
+ 	while((rdr = ll_iter_next(&itr))) // build active readers list
+ 	{
+ 		reader_fixups_fn(rdr);
+@@ -1792,7 +1814,7 @@ int32_t write_server(void)
+ 	LL_ITER itr = ll_iter_create(configured_readers);
+ 	while((rdr = ll_iter_next(&itr)))
+ 	{
+-		if(rdr->label[0])
++		if(rdr->label[0] && !rdr->from_cccam_cfg) // smod: readers from CCcam.cfg are read from there on every start
+ 		{
+ 			fprintf(f, "[reader]\n");
+ 			config_list_apply_fixups(reader_opts, rdr);
+diff --git a/oscam-config.c b/oscam-config.c
+index de0ecb77a99a6f71eb870f1d95d150e70cc6da7a..739a3d4b14986a91648d7bf2f1fb7066ca3b4043 100644
+--- a/oscam-config.c
++++ b/oscam-config.c
+@@ -29,8 +29,16 @@ extern char cs_confdir[];
+ 
+ char *get_config_filename(char *dest, size_t destlen, const char *filename)
+ {
+-	// cs_confdir is always terminated with /
+-	snprintf(dest, destlen, "%s%s", cs_confdir, filename);
++	if(filename && !strcmp(filename, "CCcam.cfg") && cfg.cc_cfgfile)
++	{
++		// smod: the CCcam.cfg that is read is the one set with cccfgfile
++		snprintf(dest, destlen, "%s", cfg.cc_cfgfile);
++	}
++	else
++	{
++		// cs_confdir is always terminated with /
++		snprintf(dest, destlen, "%s%s", cs_confdir, filename);
++	}
+ 	return dest;
+ }
+ 
+@@ -1510,3 +1518,194 @@ struct ecmtw get_twin(ECM_REQUEST *er)
+ 	return (tmp);
+ }
+ #endif
++
++// smod: readers from the C:, N:, L: and R: lines of a CCcam.cfg (originally taken from NCam)
++static bool cccamcfg_label_in_use(LLIST *readers, const char *label)
++{
++	LL_ITER itr = ll_iter_create(readers);
++	struct s_reader *rdr;
++	while((rdr = ll_iter_next(&itr)))
++	{
++		if(!strcmp(rdr->label, label))
++			{ return true; }
++	}
++	return false;
++}
++
++void read_cccamcfg(LLIST *readers)
++{
++	FILE *fp;
++	char *token;
++	char host[256], uname[128], upass[128], emus[8], tmp[64];
++	int32_t count = 0;
++
++	if(!cfg.cc_cfgfile || !readers)
++		{ return; }
++
++	if(!(fp = fopen(cfg.cc_cfgfile, "r")))
++	{
++		cs_log("can't open CCcam config file \"%s\" (errno=%d)", cfg.cc_cfgfile, errno);
++		return;
++	}
++
++	if(!cs_malloc(&token, MAXLINESIZE))
++	{
++		fclose(fp);
++		return;
++	}
++
++	while(fgets(token, MAXLINESIZE, fp))
++	{
++		char *p = strchr(token, '#');
++		if(p)
++			{ *p = '\0'; }
++		char *line = trim(token);
++		if(!line[0] || line[1] != ':')
++			{ continue; }
++
++		const char *proto = NULL;
++		int32_t port = 0, ret = 0, paracount = 0, reshare = -1;
++		uint32_t u_caid = 0, u_prid = 0;
++		unsigned int ncd_key[14];
++		memset(ncd_key, 0, sizeof(ncd_key));
++		host[0] = uname[0] = upass[0] = emus[0] = '\0';
++
++		switch(line[0])
++		{
++			case 'C': // C: <host> <port> <user> <password> [<wantemus>]
++#ifdef MODULE_CCCAM
++				proto = "cccam";
++				ret = sscanf(line + 2, "%255s %d %127s %127s %7s", host, &port, uname, upass, emus);
++				paracount = 4;
++#endif
++				break;
++
++			case 'N': // N: <host> <port> <user> <password> <14 bytes des key> [<reshare>]
++#ifdef MODULE_NEWCAMD
++				proto = "newcamd";
++				ret = sscanf(line + 2, "%255s %d %127s %127s %2X %2X %2X %2X %2X %2X %2X %2X %2X %2X %2X %2X %2X %2X %d",
++							host, &port, uname, upass,
++							&ncd_key[0], &ncd_key[1], &ncd_key[2], &ncd_key[3], &ncd_key[4],
++							&ncd_key[5], &ncd_key[6], &ncd_key[7], &ncd_key[8], &ncd_key[9],
++							&ncd_key[10], &ncd_key[11], &ncd_key[12], &ncd_key[13], &reshare);
++				paracount = 4;
++#endif
++				break;
++
++			case 'L': // L: <host> <port> <user> <password> <caid> <ident> [<reshare>]
++#ifdef MODULE_CAMD35
++				proto = "camd35";
++				ret = sscanf(line + 2, "%255s %d %127s %127s %x %x %d", host, &port, uname, upass, &u_caid, &u_prid, &reshare);
++				paracount = 4;
++#endif
++				break;
++
++			case 'R': // R: <host> <port> <caid> <ident> [<reshare>]
++#ifdef MODULE_RADEGAST
++				proto = "radegast";
++				ret = sscanf(line + 2, "%255s %d %x %x %d", host, &port, &u_caid, &u_prid, &reshare);
++				paracount = 2;
++#endif
++				break;
++		}
++
++		if(!proto || ret < paracount || port <= 0 || port > 65535)
++			{ continue; }
++
++		// the same server and account only once
++		int32_t found = 0;
++		LL_ITER itr = ll_iter_create(readers);
++		struct s_reader *prdr;
++		while((prdr = ll_iter_next(&itr)))
++		{
++			if(strcasecmp(prdr->device, host) == 0 && prdr->r_port == port
++				&& strcmp(prdr->r_usr, uname) == 0 && strcmp(prdr->r_pwd, upass) == 0)
++			{
++				found = 1;
++				break;
++			}
++		}
++		if(found)
++			{ continue; }
++
++		struct s_reader *rdr;
++		if(!cs_malloc(&rdr, sizeof(struct s_reader)))
++			{ continue; }
++
++		reader_set_defaults(rdr);
++		snprintf(tmp, sizeof(tmp), "%s", proto);
++		chk_reader("protocol", tmp, rdr);
++		cs_strncpy(rdr->device, host, sizeof(rdr->device));
++		rdr->r_port = port;
++		cs_strncpy(rdr->r_usr, uname, sizeof(rdr->r_usr));
++		cs_strncpy(rdr->r_pwd, upass, sizeof(rdr->r_pwd));
++
++		// label: <host>_<port>; a second account on the same server gets the user name appended
++		snprintf(rdr->label, sizeof(rdr->label), "%.50s_%d", host, port);
++		if(cccamcfg_label_in_use(readers, rdr->label))
++		{
++			snprintf(rdr->label, sizeof(rdr->label), "%.30s_%d_%.20s", host, port, uname);
++			int32_t n;
++			for(n = 2; n < 100 && cccamcfg_label_in_use(readers, rdr->label); n++)
++				{ snprintf(rdr->label, sizeof(rdr->label), "%.40s_%d_%d", host, port, n); }
++		}
++
++		rdr->grp = 1;
++		rdr->from_cccam_cfg = 1;
++
++		switch(line[0])
++		{
++			case 'C':
++#ifdef MODULE_CCCAM
++				if(strcasecmp(emus, "yes") == 0)
++					{ rdr->cc_want_emu = 1; }
++				rdr->cc_keepalive = 1; // CCcam keeps the connections of its C: lines open
++#endif
++				break;
++
++			case 'N':
++#ifdef MODULE_NEWCAMD
++				if(ret >= 18)
++				{
++					int32_t i;
++					char sncd_key[sizeof(ncd_key) / sizeof(ncd_key[0]) * 2 + 1];
++					for(i = 0; i < (int32_t)(sizeof(ncd_key) / sizeof(ncd_key[0])); i++)
++						{ snprintf(sncd_key + 2 * i, sizeof(sncd_key) - 2 * i, "%02x", ncd_key[i] & 0xFF); }
++					chk_reader("key", sncd_key, rdr);
++				}
++				snprintf(tmp, sizeof(tmp), "1");
++				chk_reader("connectoninit", tmp, rdr);
++#endif
++				break;
++
++			case 'L':
++			case 'R':
++				if(u_caid)
++				{
++					snprintf(tmp, sizeof(tmp), "%04X", u_caid & 0xFFFF);
++					chk_caidtab(tmp, &rdr->ctab);
++					if(u_prid)
++					{
++						snprintf(tmp, sizeof(tmp), "%04X:%06X", u_caid & 0xFFFF, u_prid & 0xFFFFFF);
++						chk_ftab(tmp, &rdr->ftab);
++					}
++				}
++				break;
++		}
++
++#ifdef MODULE_CCCAM
++		if(reshare >= 0 && reshare < 128)
++			{ rdr->cc_reshare = reshare; }
++#else
++		(void)reshare;
++#endif
++
++		ll_append(readers, rdr);
++		count++;
++		cs_log_dbg(D_READER, "Add reader %s device=%s,%d (protocol=%s) from CCcam.cfg", rdr->label, rdr->device, rdr->r_port, proto);
++	}
++
++	fclose(fp);
++	NULLFREE(token);
++	cs_log("%d reader(s) loaded from CCcam config file %s", count, cfg.cc_cfgfile);
++}
+diff --git a/oscam-config.h b/oscam-config.h
+index 801e2719ef5eb27c512d440fd8c95695997c9f52..c122606b7c7ccd2f7db06f13dd4bf647505a13d3 100644
+--- a/oscam-config.h
++++ b/oscam-config.h
+@@ -76,5 +76,6 @@ enum ftab_fn
+ };
+ 
+ void ftab_fn(const char *token, char *value, void *setting, long ftab_type, FILE *f);
++void read_cccamcfg(LLIST *readers);
+ 
+ #endif
+diff --git a/webif/config/cccam.html b/webif/config/cccam.html
+index 60e793ccfec72678134916a137a9b43b90ce28d5..8b2ba550b233d5c68425f5f129669823aa8ade52 100644
+--- a/webif/config/cccam.html
++++ b/webif/config/cccam.html
+@@ -4,3 +4,4 @@
+ ##TPLCONFIGCCCAMSHARE##
+ 			<TR><TD><A>Node Id:</A></TD><TD><input name="nodeid" class="medium" type="text" maxlength="16" value="##NODEID##"></TD></TR>
+ 			<TR><TD><A>Receive timeout:</A></TD><TD><input name="recv_timeout" class="withunit short" type="text" maxlength="5" value="##RECV_TIMEOUT##"> ms</TD></TR>
++			<TR><TD><A>CCcam.cfg:</A></TD><TD><input name="cccfgfile" type="text" size="80" maxlength="80" value="##CCCFGFILE##"></TD></TR>
+diff --git a/webif/files/menu.html b/webif/files/menu.html
+index 2e4e6b62d114f2636649d9b86c284c0c4274a321..84a227bc47011715dc035d0ea86e1cb36741ea59 100644
+--- a/webif/files/menu.html
++++ b/webif/files/menu.html
+@@ -22,7 +22,8 @@
+ ##VIEW_FILEMENUCSS##		<!-- CMENUACTIVE16 -->
+ ##TPLFILEMENUTWIN##		<!-- CMENUACTIVE17 -->
+ ##TPLFILEMENUCONSTCW##  	<!-- CMENUACTIVE18 -->
+-##TPLFILEMENUSOFTCAMKEY##		<!-- CMENUACTIVE30 -->
++				<LI CLASS="##CMENUACTIVE30##"><A HREF="files.html?file=CCcam.cfg">CCcam.cfg</A></LI>
++##TPLFILEMENUSOFTCAMKEY##		<!-- CMENUACTIVE31 -->
+ 			</UL>
+ 		</LI>
+ 	</UL>
+diff --git a/webif/files/menu_softcamkey.html b/webif/files/menu_softcamkey.html
+index cf718779f520b28570ce587e5bf091f35f43a26b..830cae543dc93bc5aa698c6026939c31854f3135 100644
+--- a/webif/files/menu_softcamkey.html
++++ b/webif/files/menu_softcamkey.html
+@@ -1 +1 @@
+-			<LI CLASS="##CMENUACTIVE30##"><A HREF="files.html?file=SoftCam.Key">SoftCam.Key</A></LI>
++			<LI CLASS="##CMENUACTIVE31##"><A HREF="files.html?file=SoftCam.Key">SoftCam.Key</A></LI>
+diff --git a/webif/readerconfig/readerconfig_cccambit.html b/webif/readerconfig/readerconfig_cccambit.html
+index 9b78e8265d824d42d10d64ca35ff1cca07156307..ab1acc50a139038005d8e5555d772938a76cafd9 100644
+--- a/webif/readerconfig/readerconfig_cccambit.html
++++ b/webif/readerconfig/readerconfig_cccambit.html
+@@ -23,7 +23,7 @@
+ 			<TR><TD><A>Mindown:</A></TD><TD><input name="cccmindown" class="short" type="text" maxlength="2" value="##CCCMINDOWN##"></TD></TR>
+ 			<TR><TD><A>Reshare:</A></TD><TD><input name="cccreshare" class="short" type="text" maxlength="2" value="##CCCRESHARE##">				&nbsp;Global CCCam Reshare:<SPAN CLASS="global_conf" TITLE="This value is used if Reshare = -1"><A HREF="config.html?part=cccam">##RESHARE##</A></SPAN></TD></TR>
+ 			<TR><TD><A>Want Emu:</A></TD><TD><input name="cccwantemu" type="hidden" value="0"><input name="cccwantemu" type="checkbox" value="1" ##CCCWANTEMUCHECKED##><label></label></TD></TR>
+-			<TR><TD><A>Keep alive:</A></TD><TD><input name="ccckeepalive" type="hidden" value="0"><input name="ccckeepalive" type="checkbox" value="1" ##KEEPALIVECHECKED##><label></label></TD></TR>
++			<TR><TD><A>Keep alive:</A></TD><TD><input name="ccckeepalive" type="hidden" value="0"><input name="ccckeepalive" type="checkbox" value="1" ##KEEPALIVECHECKED##><label> &nbsp; Ping Interval </label><input name="ccckeepaliveping" class="short" type="text" maxlength="2" value="##CCCKEEPALIVEPING##"> s (0 = about every 12 s)</TD></TR>
+ 			<TR>
+ 				<TD><A>Fix ECM for DVN/JET:</A></TD>
+ 				<TD><input name="jet_fix_ecm" type="hidden" value="0"><input name="jet_fix_ecm" type="checkbox" value="1" ##JETFIXECM##></TD>
