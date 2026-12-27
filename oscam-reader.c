@@ -766,6 +766,11 @@ void casc_check_dcw(struct s_reader *reader, int32_t idx, int32_t rc, uint8_t *c
 #define ADDR_RETRY_MAX 86400
 #endif
 
+// seconds a udp reader waits for the first answer from an address before it tries the next one
+#ifndef ADDR_UDP_TRY
+#define ADDR_UDP_TRY 5
+#endif
+
 enum { ADDR_KEEP, ADDR_NEXT, ADDR_FIRST };
 
 /*
@@ -814,11 +819,15 @@ static int32_t host_resolve(struct s_reader *rdr, int32_t mode)
 	if(!IP_EQUAL(cl->ip, last_ip))
 	{
 		cs_log("%s: %s ip=%s", rdr->device, txt[mode], cs_inet_ntoa(cl->ip));
+		rdr->addr_wait = 0; // this address has not been asked anything yet
+		rdr->addr_answered = 0;
 	}
 
 	if(!IP_ISSET(cl->ip)) { return 0; }
 
 	if(!pos) { pos = 1; }
+	if(mode == ADDR_NEXT && pos <= rdr->addr_pos) // through with all addresses
+		{ rdr->addr_round = 1; }
 	rdr->addr_pos = pos;
 
 	return pos;
@@ -841,6 +850,57 @@ static void addr_works(struct s_reader *rdr)
 	if(rdr->addr_pos <= 1) // the first address is fine (again)
 		{ rdr->addr_retry = 0; }
 	rdr->addr_probe = 0;
+}
+
+/*
+ * A reader without a connection (udp) only learns from missing answers that an address does
+ * not work. reader_addr_sent() is told about every request that needs an answer,
+ * reader_addr_answered() about every answer, and reader_addr_silent() says when it is time
+ * to try the next address: an address that has not answered at all yet gets ADDR_UDP_TRY
+ * seconds, one that has answered before gets reconnecttimeout. Once all addresses were tried
+ * without an answer, the server is down rather than an address wrong, and there is no hurry.
+ */
+void reader_addr_sent(struct s_reader *rdr)
+{
+	if(!rdr->addr_wait)
+		{ rdr->addr_wait = time(NULL); }
+}
+
+void reader_addr_answered(struct s_reader *rdr)
+{
+	rdr->addr_wait = 0;
+	rdr->addr_answered = 1;
+	rdr->addr_round = 0;
+	addr_works(rdr);
+}
+
+int32_t reader_addr_silent(struct s_reader *rdr)
+{
+	int32_t wait = rdr->tcp_rto;
+
+	if(!rdr->addr_wait)
+		{ return 0; }
+
+	if(rdr->addr_answered)
+	{
+		if(!wait) // no reconnecttimeout
+			{ return 0; }
+	}
+	else if(rdr->addr_round)
+	{
+		if(!wait)
+			{ wait = DEFAULT_TCP_RECONNECT_TIMEOUT; }
+	}
+	else if(!wait || wait > ADDR_UDP_TRY)
+	{
+		wait = ADDR_UDP_TRY;
+	}
+
+	if(llabs(time(NULL) - rdr->addr_wait) <= wait)
+		{ return 0; }
+
+	rdr->addr_wait = 0; // the next request starts a new wait
+	return 1;
 }
 
 void clear_block_delay(struct s_reader *rdr)
@@ -1136,6 +1196,30 @@ void network_tcp_connection_close(struct s_reader *reader, char *reason)
 	// so we need to reset them aswell
 	if(reader->typ == R_NEWCAMD)
 		{ cl->ncd_msgid = 0; }
+#ifdef CS_CACHEEX_AIO
+#if defined(MODULE_CAMD35) || defined(MODULE_CAMD35_TCP)
+	cl->c35_extmode = 0;
+#endif
+#endif
+}
+
+// The server of a reader without a connection (udp) is asked at another address from now on:
+// closes the socket, the next request opens one for the new address. The requests that wait
+// for an answer are kept, the one that is about to be sent is among them.
+void network_udp_address_change(struct s_reader *reader)
+{
+	struct s_client *cl = reader->client;
+	if(!cl) { return; }
+
+	if(cl->udp_fd)
+	{
+		rdr_log(reader, "disconnected: reason ip change");
+		close(cl->udp_fd);
+		cl->udp_fd = 0;
+		cl->pfd = 0;
+	}
+
+	reader->tcp_connected = 0;
 #ifdef CS_CACHEEX_AIO
 #if defined(MODULE_CAMD35) || defined(MODULE_CAMD35_TCP)
 	cl->c35_extmode = 0;
