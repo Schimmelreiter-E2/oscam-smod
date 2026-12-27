@@ -2374,6 +2374,13 @@ void cc_idle(void)
 				cl->cacheex_aio_checked = 1;
 			}
 #endif
+		// smod: ccckeepaliveping - a keepalive is due only after that many seconds
+		// in which nothing was sent (this is checked about every 12 seconds)
+		if(rdr->cc_keepaliveping > 0 && rdr->last_s && llabs(now - rdr->last_s) < rdr->cc_keepaliveping)
+		{
+			return;
+		}
+
 		if(cc_cmd_send(cl, NULL, 0, MSG_KEEPALIVE) > 0)
 		{
 			cs_log_dbg(D_READER, "cccam: keepalive");
