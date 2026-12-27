@@ -1441,7 +1441,7 @@ static const struct config_list reader_opts[] =
 	DEF_OPT_INT8("cccreshare"                     , OFS(cc_reshare),                      DEFAULT_CC_RESHARE),
 	DEF_OPT_INT32("cccreconnect"                  , OFS(cc_reconnect),                    DEFAULT_CC_RECONNECT),
 	DEF_OPT_INT8("ccchop"                         , OFS(cc_hop),                          0),
-	DEF_OPT_INT8("ccckeepaliveping"               , OFS(cc_keepaliveping),                30),
+	DEF_OPT_INT8("ccckeepaliveping"               , OFS(cc_keepaliveping),                0),
 #endif
 #ifdef MODULE_GHTTP
 	DEF_OPT_UINT8("use_ssl"                       , OFS(ghttp_use_ssl),                   0),

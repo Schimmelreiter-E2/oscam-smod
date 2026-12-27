@@ -1838,7 +1838,7 @@ struct s_reader										// contains device info, reader info and card info
 	int8_t			cc_want_emu;					// Schlocke: Client want to have EMUs, 0 - NO; 1 - YES
 	uint32_t		cc_id;
 	int8_t			cc_keepalive;
-	int8_t			cc_keepaliveping;				// Keep Alive Ping - interval to send keepalives if idle.
+	int8_t			cc_keepaliveping;				// seconds without sending anything before a keepalive is sent (0 = with every idle check)
 	int8_t			cc_hop;							// For non-cccam reader: hop for virtual cards
 	int8_t			cc_reshare;
 	int32_t			cc_reconnect;					// reconnect on ecm-request timeout
