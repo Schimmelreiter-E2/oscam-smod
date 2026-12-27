@@ -40,7 +40,7 @@ body of cs_getIPv6fromHost(); the ipv6_connect_failed flag is gone.
  6 files changed, 177 insertions(+), 71 deletions(-)
 
 diff --git a/globals.h b/globals.h
-index 93c1398ebf7f1bed857a17b16799b278d28202dc..e9856c20757e29ad441429b9f68407b4781bf5b4 100644
+index 069ce0aa874614ce2e93d0e1093d20299d35c737..9ddf22d44fb3566434be64f6083e855f61f79250 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1839,7 +1839,7 @@ struct s_reader										// contains device info, reader info and card info
@@ -66,7 +66,7 @@ index 777b3ea1fb9272eef9501afae050f19ce2d84578..26c214e94f68633261f1dce5aa5db6a0
  				network_tcp_connection_close(cl->reader, "no ip");
  				return 0;
 diff --git a/oscam-net.c b/oscam-net.c
-index bb416ab4e75edd7246a25a133b026181d7508cf6..ddf72d56498c29d92c9adf7ca53c4aa8b4f510e0 100644
+index 48c65e91ad586a5bcf4955a64fa5409003baafb5..fbfd45c407a4d1965873ff5cd6f0f7e2bb089ae4 100644
 --- a/oscam-net.c
 +++ b/oscam-net.c
 @@ -283,55 +283,113 @@ uint32_t cs_getIPfromHost(const char *hostname)
@@ -217,7 +217,7 @@ index bb416ab4e75edd7246a25a133b026181d7508cf6..ddf72d56498c29d92c9adf7ca53c4aa8
  // azbox toolchain do not have this define
  #define IPV6_V6ONLY 26
 diff --git a/oscam-net.h b/oscam-net.h
-index d60ae3344c9b4570c9701565530e84cb743e93b8..a8c682a4d2920582183766b5ec4b6c5d604033a5 100644
+index 9fff16642c4d1d260bfda0b696e25a6cd7f423f6..93eb6a0198eb8371139f2669ebcd461034798e8c 100644
 --- a/oscam-net.h
 +++ b/oscam-net.h
 @@ -29,6 +29,7 @@ void cs_inet_ntoa_init(void);

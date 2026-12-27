@@ -18,7 +18,7 @@ It starts at 5 minutes again once the first address has worked.
  2 files changed, 36 insertions(+), 3 deletions(-)
 
 diff --git a/globals.h b/globals.h
-index e9856c20757e29ad441429b9f68407b4781bf5b4..ad7bd2743ac90c9bf3be4d54ee60c648e9799d65 100644
+index 9ddf22d44fb3566434be64f6083e855f61f79250..ff1be47f34586b481dd1975dbb373c6851562efc 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1840,6 +1840,9 @@ struct s_reader										// contains device info, reader info and card info

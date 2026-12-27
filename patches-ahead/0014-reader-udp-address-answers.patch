@@ -32,7 +32,7 @@ after a pause instead of all of them.
  4 files changed, 115 insertions(+), 24 deletions(-)
 
 diff --git a/globals.h b/globals.h
-index ad7bd2743ac90c9bf3be4d54ee60c648e9799d65..e0448003c4a46f627035900116c2b063d793e498 100644
+index ff1be47f34586b481dd1975dbb373c6851562efc..c3d0ed6e36021a60e5385f5406353c2868b68907 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1843,6 +1843,9 @@ struct s_reader										// contains device info, reader info and card info

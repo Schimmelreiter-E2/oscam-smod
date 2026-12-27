@@ -217,20 +217,20 @@ index 6f7562090ad03aae96f63b97b135f95b1a2c43ee..76f777978e02c63a6ab6bc735510ab7f
  SRC-$(CONFIG_CW_CYCLE_CHECK) += module-cw-cycle-check.c
  SRC-$(CONFIG_WITH_AZBOX) += module-dvbapi-azbox.c
 diff --git a/README.config b/README.config
-index 03c70f7dd3702ecd3879be0f30725ad48707a219..9b99c3c4e8ed0b0348edeeb5bbb93ba7026e6982 100644
+index a615d8b12f9dc2f748d529b226710e88d80a4d32..b6f8ca46779b7116e82d740de7c984490fdedb02 100644
 --- a/README.config
 +++ b/README.config
 @@ -81,7 +81,7 @@ Examples:
    ./config.sh --create-cert ecdsa prime256v1 ca 'My OSCam Distribution'
  
  Available options:
--       addons: WEBIF WEBIF_LIVELOG WEBIF_JQUERY WITH_COMPRESS_WEBIF WITH_SSL HAVE_DVBAPI WITH_EXTENDED_CW WITH_NEUTRINO READ_SDT_CHARSETS CS_ANTICASC WITH_DEBUG MODULE_MONITOR WITH_LB CS_CACHEEX CS_CACHEEX_AIO CW_CYCLE_CHECK LCDSUPPORT LEDSUPPORT CLOCKFIX IPV6SUPPORT WITH_ARM_NEON WITH_SIGNING
-+       addons: WEBIF WEBIF_LIVELOG WEBIF_JQUERY WITH_COMPRESS_WEBIF WITH_SSL HAVE_DVBAPI WITH_EXTENDED_CW WITH_NEUTRINO READ_SDT_CHARSETS CS_ANTICASC WITH_DEBUG MODULE_MONITOR WITH_LB CS_CACHEEX CS_CACHEEX_AIO CW_CYCLE_CHECK LCDSUPPORT LEDSUPPORT CLOCKFIX IPV6SUPPORT WITH_ARM_NEON WITH_SIGNING WITH_EMU WITH_SOFTCAM
+-       addons: WEBIF WEBIF_LIVELOG WEBIF_JQUERY WITH_COMPRESS_WEBIF WITH_SSL HAVE_DVBAPI WITH_EXTENDED_CW WITH_NEUTRINO READ_SDT_CHARSETS CS_ANTICASC WITH_DEBUG MODULE_MONITOR WITH_LB CS_CACHEEX CS_CACHEEX_AIO CW_CYCLE_CHECK LCDSUPPORT LEDSUPPORT IPV6SUPPORT WITH_ARM_NEON WITH_SIGNING
++       addons: WEBIF WEBIF_LIVELOG WEBIF_JQUERY WITH_COMPRESS_WEBIF WITH_SSL HAVE_DVBAPI WITH_EXTENDED_CW WITH_NEUTRINO READ_SDT_CHARSETS CS_ANTICASC WITH_DEBUG MODULE_MONITOR WITH_LB CS_CACHEEX CS_CACHEEX_AIO CW_CYCLE_CHECK LCDSUPPORT LEDSUPPORT IPV6SUPPORT WITH_ARM_NEON WITH_SIGNING WITH_EMU WITH_SOFTCAM
      protocols: MODULE_CAMD33 MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_NEWCAMD MODULE_CCCAM MODULE_CCCSHARE MODULE_GBOX MODULE_RADEGAST MODULE_SCAM MODULE_SERIAL MODULE_CONSTCW MODULE_PANDORA MODULE_GHTTP MODULE_STREAMRELAY
        readers: READER_NAGRA READER_NAGRA_MERLIN READER_IRDETO READER_CONAX READER_CRYPTOWORKS READER_SECA READER_VIACCESS READER_VIDEOGUARD READER_DRE READER_TONGFANG READER_BULCRYPT READER_GRIFFIN READER_DGCRYPT
   card_readers: CARDREADER_PHOENIX CARDREADER_INTERNAL CARDREADER_SC8IN1 CARDREADER_MP35 CARDREADER_SMARGO CARDREADER_DB2COM CARDREADER_STAPI CARDREADER_STAPI5 CARDREADER_STINGER CARDREADER_DRECAS
 diff --git a/config.h b/config.h
-index 9ea7ccc88cc1bfda58ef87063fbae2a22223cd1a..d84c9da851eebfd238a009086f6a83bf43fc52d7 100644
+index 9335d8164639be57a832f3d85ee6d65c3053a820..ca22e70e074e33acac4e9faa15944f5b8c9e1ae7 100644
 --- a/config.h
 +++ b/config.h
 @@ -1,6 +1,8 @@
@@ -252,14 +252,14 @@ index 9ea7ccc88cc1bfda58ef87063fbae2a22223cd1a..d84c9da851eebfd238a009086f6a83bf
  //#define WITH_NEUTRINO 1
  #define READ_SDT_CHARSETS 1
 diff --git a/config.sh b/config.sh
-index 011151764e2b9b364d615852de93cfc4cbde4e6c..c663b455a49ae3454ec2675863284d6630224d09 100755
+index acfbed2fdf6d3c3d56e24edb3450c0237736163d..329709d3bfd3cd8b635632fc7263324118e7d6a0 100755
 --- a/config.sh
 +++ b/config.sh
 @@ -1,6 +1,6 @@
  #!/bin/sh
  
--addons="WEBIF WEBIF_LIVELOG WEBIF_JQUERY WEBIF_WIKI WITH_COMPRESS_WEBIF HAVE_DVBAPI WITH_EXTENDED_CW WITH_NEUTRINO READ_SDT_CHARSETS CS_ANTICASC WITH_DEBUG MODULE_MONITOR WITH_LB CS_CACHEEX CS_CACHEEX_AIO CW_CYCLE_CHECK LCDSUPPORT LEDSUPPORT CLOCKFIX IPV6SUPPORT WITH_CARDLIST WITH_ARM_NEON WITH_SIGNING"
-+addons="WEBIF WEBIF_LIVELOG WEBIF_JQUERY WEBIF_WIKI WITH_COMPRESS_WEBIF HAVE_DVBAPI WITH_EXTENDED_CW WITH_NEUTRINO READ_SDT_CHARSETS CS_ANTICASC WITH_DEBUG MODULE_MONITOR WITH_LB CS_CACHEEX CS_CACHEEX_AIO CW_CYCLE_CHECK LCDSUPPORT LEDSUPPORT CLOCKFIX IPV6SUPPORT WITH_CARDLIST WITH_EMU WITH_SOFTCAM WITH_ARM_NEON WITH_SIGNING"
+-addons="WEBIF WEBIF_LIVELOG WEBIF_JQUERY WEBIF_WIKI WITH_COMPRESS_WEBIF HAVE_DVBAPI WITH_EXTENDED_CW WITH_NEUTRINO READ_SDT_CHARSETS CS_ANTICASC WITH_DEBUG MODULE_MONITOR WITH_LB CS_CACHEEX CS_CACHEEX_AIO CW_CYCLE_CHECK LCDSUPPORT LEDSUPPORT IPV6SUPPORT WITH_CARDLIST WITH_ARM_NEON WITH_SIGNING"
++addons="WEBIF WEBIF_LIVELOG WEBIF_JQUERY WEBIF_WIKI WITH_COMPRESS_WEBIF HAVE_DVBAPI WITH_EXTENDED_CW WITH_NEUTRINO READ_SDT_CHARSETS CS_ANTICASC WITH_DEBUG MODULE_MONITOR WITH_LB CS_CACHEEX CS_CACHEEX_AIO CW_CYCLE_CHECK LCDSUPPORT LEDSUPPORT IPV6SUPPORT WITH_CARDLIST WITH_EMU WITH_SOFTCAM WITH_ARM_NEON WITH_SIGNING"
  protocols="MODULE_CAMD33 MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_NEWCAMD MODULE_CCCAM MODULE_CCCSHARE MODULE_GBOX MODULE_RADEGAST MODULE_SCAM MODULE_SERIAL MODULE_CONSTCW MODULE_PANDORA MODULE_GHTTP MODULE_STREAMRELAY"
  readers="READER_NAGRA READER_NAGRA_MERLIN READER_IRDETO READER_CONAX READER_CRYPTOWORKS READER_SECA READER_VIACCESS READER_VIDEOGUARD READER_DRE READER_TONGFANG READER_BULCRYPT READER_GRIFFIN READER_DGCRYPT"
  card_readers="CARDREADER_PHOENIX CARDREADER_INTERNAL CARDREADER_SC8IN1 CARDREADER_MP35 CARDREADER_SMARGO CARDREADER_DB2COM CARDREADER_STAPI CARDREADER_STAPI5 CARDREADER_STINGER CARDREADER_DRECAS"
@@ -272,7 +272,7 @@ index 011151764e2b9b364d615852de93cfc4cbde4e6c..c663b455a49ae3454ec2675863284d66
  # CONFIG_WITH_NEUTRINO=n
  CONFIG_READ_SDT_CHARSETS=y
  # CONFIG_CS_ANTICASC=n
-@@ -28,6 +28,8 @@ CONFIG_WITH_LB=y
+@@ -27,6 +27,8 @@ CONFIG_WITH_LB=y
  # CONFIG_IPV6SUPPORT=n
  # CONFIG_WITH_ARM_NEON=n
  # CONFIG_WITH_SIGNING=n
@@ -281,7 +281,7 @@ index 011151764e2b9b364d615852de93cfc4cbde4e6c..c663b455a49ae3454ec2675863284d66
  CONFIG_WITH_CARDLIST=y
  # CONFIG_MODULE_CAMD33=n
  CONFIG_MODULE_CAMD35=y
-@@ -332,8 +334,8 @@ get_opts() {
+@@ -331,8 +333,8 @@ get_opts() {
  
  update_deps() {
  	# Calculate dependencies
@@ -292,7 +292,7 @@ index 011151764e2b9b364d615852de93cfc4cbde4e6c..c663b455a49ae3454ec2675863284d66
  	disabled WEBIF && disable_opt WEBIF_LIVELOG >/dev/null
  	disabled WEBIF && disable_opt WEBIF_JQUERY >/dev/null
  	disabled WEBIF && disable_opt WEBIF_WIKI >/dev/null
-@@ -341,6 +343,9 @@ update_deps() {
+@@ -340,6 +342,9 @@ update_deps() {
  	enabled MODULE_CCCSHARE && enable_opt MODULE_CCCAM >/dev/null
  	enabled_any CARDREADER_DB2COM CARDREADER_MP35 CARDREADER_SC8IN1 CARDREADER_STINGER && enable_opt CARDREADER_PHOENIX >/dev/null
  	enabled CS_CACHEEX_AIO && enable_opt CS_CACHEEX >/dev/null
@@ -302,7 +302,7 @@ index 011151764e2b9b364d615852de93cfc4cbde4e6c..c663b455a49ae3454ec2675863284d66
  	disabled WITH_CARDREADER && disable_opt WITH_CARDLIST >/dev/null
  }
  
-@@ -393,9 +398,9 @@ list_config() {
+@@ -392,9 +397,9 @@ list_config() {
  	not_have_flag USE_LIBCRYPTO && echo "CONFIG_LIB_AES=y" || echo "# CONFIG_LIB_AES=n"
  	enabled MODULE_CCCAM && echo "CONFIG_LIB_RC6=y" || echo "# CONFIG_LIB_RC6=n"
  	not_have_flag USE_LIBCRYPTO && enabled MODULE_CCCAM && echo "CONFIG_LIB_SHA1=y" || echo "# CONFIG_LIB_SHA1=n"
@@ -315,7 +315,7 @@ index 011151764e2b9b364d615852de93cfc4cbde4e6c..c663b455a49ae3454ec2675863284d66
  	enabled READER_NAGRA_MERLIN && echo "CONFIG_LIB_MDC2=y" || echo "# CONFIG_LIB_MDC2=n"
  	enabled READER_NAGRA_MERLIN && echo "CONFIG_LIB_FAST_AES=y" || echo "# CONFIG_LIB_FAST_AES=n"
  	enabled_any READER_NAGRA_MERLIN WITH_SIGNING && echo "CONFIG_LIB_SHA256=y" || echo "# CONFIG_LIB_SHA256=n"
-@@ -522,6 +527,8 @@ menu_addons() {
+@@ -520,6 +525,8 @@ menu_addons() {
  		IPV6SUPPORT			"IPv6 support (experimental)"					$(check_test "IPV6SUPPORT") \
  		WITH_ARM_NEON		"ARM NEON (SIMD/MPE) support"					$(check_test "WITH_ARM_NEON") \
  		WITH_SIGNING		"Binary signing with X.509 certificate"			$(check_test "WITH_SIGNING") \
@@ -324,7 +324,7 @@ index 011151764e2b9b364d615852de93cfc4cbde4e6c..c663b455a49ae3454ec2675863284d66
  		WITH_CARDLIST		"Cardlist support"								$(check_test "WITH_CARDLIST") \
  		2> "${tempfile}"
  
-@@ -907,7 +914,8 @@ do
+@@ -905,7 +912,8 @@ do
  	;;
  	'-v'|'--oscam-version')
  		version=`grep '^#define CS_VERSION' globals.h | cut -d\" -f2`
@@ -346,7 +346,7 @@ index 4cda2edd6bbc69299e02e7ea7d1d29f25007df1e..6cd27daeb71eacb4a0c7700cd048ecae
  
  #endif
 diff --git a/globals.h b/globals.h
-index e0ad8e69edb040e3e88daa5442b82132e9ec7833..cfd99326f396b6d0981871945c8902dcacf9a045 100644
+index e58239765dd45c50aa7f0230c6f1753b80923c39..a2e3eb84aa2aed3efa2bc07c27ef2c2813502862 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -407,14 +407,18 @@
@@ -587,7 +587,7 @@ index 2adf45189af3ebc93e28041b300f09b4a142231e..76f0a6ffd8528a2b48d1cc02e961a3e5
  			ErrorCode = oscam_sttkd_KeyWrite(tkd_desc_info[demux[demux_id].dev_index].key_hndl, l, cw + (l * 8));
  
 diff --git a/module-dvbapi.c b/module-dvbapi.c
-index 8bc0ce00f4b3f052ccc19942151cd838c792e870..f3a4804f4b3736d3f814e3153af664c6f73cdf93 100644
+index 990312f13994a6fd42b63cbae22db1a2c6e5b47f..65c75f6d37d500e637ff0b575c1bb41f2f4c0272 100644
 --- a/module-dvbapi.c
 +++ b/module-dvbapi.c
 @@ -1903,7 +1903,14 @@ void dvbapi_start_emm_filter(int32_t demux_id)
@@ -741,7 +741,7 @@ index 8bc0ce00f4b3f052ccc19942151cd838c792e870..f3a4804f4b3736d3f814e3153af664c6
  	{
  		dvbapi_start_pmt_filter(demux_id);
  	}
-@@ -5623,6 +5716,7 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
+@@ -5615,6 +5708,7 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
  	if(filtertype == TYPE_ECM && curpid)
  	{
  		uint32_t chid = 0x10000;
@@ -749,7 +749,7 @@ index 8bc0ce00f4b3f052ccc19942151cd838c792e870..f3a4804f4b3736d3f814e3153af664c6
  		ECM_REQUEST *er;
  
  		if(len != 0) // len = 0 receiver encountered an internal bufferoverflow!
-@@ -5648,8 +5742,25 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
+@@ -5640,8 +5734,25 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
  				return;
  			}
  
@@ -776,7 +776,7 @@ index 8bc0ce00f4b3f052ccc19942151cd838c792e870..f3a4804f4b3736d3f814e3153af664c6
  			{
  				if(!(er = get_ecmtask()))
  				{
-@@ -5993,6 +6104,35 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
+@@ -5985,6 +6096,35 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
  			return; // just skip on internal buffer overflow
  		}
  
@@ -812,7 +812,7 @@ index 8bc0ce00f4b3f052ccc19942151cd838c792e870..f3a4804f4b3736d3f814e3153af664c6
  		// fix to handle more than one irdeto emm packet
  		uint8_t *pbuf = buffer;
  		int32_t done = 0;
-@@ -7237,8 +7377,10 @@ void dvbapi_write_cw(int32_t demux_id, int32_t pid, int32_t stream_id, uint8_t *
+@@ -7229,8 +7369,10 @@ void dvbapi_write_cw(int32_t demux_id, int32_t pid, int32_t stream_id, uint8_t *
  	for(n = 0; n < 2; n++)
  	{
  		// Check if cw has changed and if new cw is empty (all zeros)
@@ -824,7 +824,7 @@ index 8bc0ce00f4b3f052ccc19942151cd838c792e870..f3a4804f4b3736d3f814e3153af664c6
  		{
  			// prepare ca device
  			uint32_t idx = dvbapi_ca_set_pid(demux_id, pid, stream_id, (algo == CA_ALGO_DES), msgid);
-@@ -7539,7 +7681,9 @@ void dvbapi_send_dcw(struct s_client *client, ECM_REQUEST *er)
+@@ -7531,7 +7673,9 @@ void dvbapi_send_dcw(struct s_client *client, ECM_REQUEST *er)
  
  		// 0=matching ecm hash, 2=no filter, 3=table reset, 4=cache-ex response
  		// Check only against last_cw[0] (index 0) - No need to check the rest
@@ -835,7 +835,7 @@ index 8bc0ce00f4b3f052ccc19942151cd838c792e870..f3a4804f4b3736d3f814e3153af664c6
  		{
  			// check for matching control word
  			if(memcmp(er->cw, demux[i].last_cw[0][0], 8) == 0 &&
-@@ -8556,7 +8700,9 @@ int32_t dvbapi_check_ecm_delayed_delivery(int32_t demux_id, ECM_REQUEST *er)
+@@ -8548,7 +8692,9 @@ int32_t dvbapi_check_ecm_delayed_delivery(int32_t demux_id, ECM_REQUEST *er)
  	}
  
  	// Check for null cw
@@ -10419,7 +10419,7 @@ index 324c43bc92c95f1eb1769cad270e9b5a69837f53..284f47e0b218b2fb673f4e4a90691104
  				prv = ea;
  				continue; // proxy can convert or reject
 diff --git a/module-streamrelay.c b/module-streamrelay.c
-index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4bb69b56f6 100644
+index 0c1a064b490181c8a0452cdc21a34767c0a819f4..57c3b959a7e364659d263345c0681b066d5f258b 100644
 --- a/module-streamrelay.c
 +++ b/module-streamrelay.c
 @@ -15,6 +15,12 @@
@@ -10467,7 +10467,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  #if DVBCSA_KEY_ECM
  static uint16_t last_srvid[STREAM_SERVER_MAX_CONNECTIONS];
  #endif
-@@ -142,19 +164,48 @@ static void radegast_client_ecm(stream_client_data *cdata)
+@@ -143,19 +165,48 @@ static void radegast_client_ecm(stream_client_data *cdata)
  			{ send_to_radegast(outgoing_data, packet_len); }
  	}
  }
@@ -10519,7 +10519,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  
  static void write_cw(ECM_REQUEST *er, int32_t connid)
  {
-@@ -166,13 +217,25 @@ static void write_cw(ECM_REQUEST *er, int32_t connid)
+@@ -167,13 +218,25 @@ static void write_cw(ECM_REQUEST *er, int32_t connid)
  	if (memcmp(er->cw, "\x00\x00\x00\x00\x00\x00\x00\x00", 8) != 0)
  	{
  		if (has_dvbcsa_ecm)
@@ -10547,7 +10547,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  	}
  #if DVBCSA_KEY_ECM
  	if (er->srvid != last_srvid[connid] && ecm != 0 && has_dvbcsa_ecm)
-@@ -185,6 +248,11 @@ static void write_cw(ECM_REQUEST *er, int32_t connid)
+@@ -186,6 +249,11 @@ static void write_cw(ECM_REQUEST *er, int32_t connid)
  		last_srvid[connid] = er->srvid;
  	}
  #endif
@@ -10559,7 +10559,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  }
  
  static void update_client_info(ECM_REQUEST *er, int32_t connid)
-@@ -215,24 +283,20 @@ static void update_client_info(ECM_REQUEST *er, int32_t connid)
+@@ -216,24 +284,20 @@ static void update_client_info(ECM_REQUEST *er, int32_t connid)
  bool stream_write_cw(ECM_REQUEST *er)
  {
  	int32_t i;
@@ -10594,7 +10594,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  }
  
  static void SearchTsPackets(const uint8_t *buf, const uint32_t bufLength, uint16_t *packetSize, uint16_t *startOffset)
-@@ -362,6 +426,9 @@ static void ParsePatData(stream_client_data *cdata)
+@@ -363,6 +427,9 @@ static void ParsePatData(stream_client_data *cdata)
  {
  	int32_t i;
  	uint16_t srvid;
@@ -10604,7 +10604,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  	for (i = 8; i + 7 < SCT_LEN(cdata->pat_data); i += 4)
  	{
  		srvid = b2i(2, cdata->pat_data + i);
-@@ -378,6 +445,21 @@ static void ParsePatData(stream_client_data *cdata)
+@@ -379,6 +446,21 @@ static void ParsePatData(stream_client_data *cdata)
  	}
  }
  
@@ -10626,7 +10626,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  static void ParseDescriptors(const uint8_t *buffer, const uint16_t info_length, uint8_t *type)
  {
  	uint32_t i;
-@@ -545,6 +627,9 @@ static void ParsePmtData(stream_client_data *cdata)
+@@ -546,6 +628,9 @@ static void ParsePmtData(stream_client_data *cdata)
  			case 0xD1:
  			case 0xEA:
  			{
@@ -10636,7 +10636,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  				cs_log_dbg(D_READER, "Stream client %i found video pid: 0x%04X (%i)",
  							cdata->connid, elementary_pid, elementary_pid);
  				stream_parse_pmt_ca_descriptor(cdata->pmt_data, i, 5, es_info_length, cdata);
-@@ -559,6 +644,15 @@ static void ParsePmtData(stream_client_data *cdata)
+@@ -560,6 +645,15 @@ static void ParsePmtData(stream_client_data *cdata)
  			case 0x2E:
  			case 0x81:
  			{
@@ -10652,7 +10652,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  				cs_log_dbg(D_READER, "Stream client %i found audio pid: 0x%04X (%i)",
  							cdata->connid, elementary_pid, elementary_pid);
  				break;
-@@ -570,16 +664,88 @@ static void ParsePmtData(stream_client_data *cdata)
+@@ -571,16 +665,88 @@ static void ParsePmtData(stream_client_data *cdata)
  				uint8_t type = STREAM_UNDEFINED;
  				ParseDescriptors(cdata->pmt_data + i + 5, es_info_length, &type);
  				if (type == STREAM_AUDIO)
@@ -10745,7 +10745,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  
  static void ParseTsPackets(stream_client_data *data, uint8_t *stream_buf, uint32_t bufLength, uint16_t packetSize)
  {
-@@ -621,7 +787,11 @@ static void ParseTsPackets(stream_client_data *data, uint8_t *stream_buf, uint32
+@@ -622,7 +788,11 @@ static void ParseTsPackets(stream_client_data *data, uint8_t *stream_buf, uint32
  	}
  }
  
@@ -10758,7 +10758,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  {
  	if (fill[oddeven] > 0)
  	{
-@@ -639,10 +809,531 @@ static void decrypt(struct dvbcsa_bs_batch_s *tsbbatch, uint16_t fill[2], const
+@@ -640,10 +810,531 @@ static void decrypt(struct dvbcsa_bs_batch_s *tsbbatch, uint16_t fill[2], const
  
  		fill[oddeven] = 0;
  
@@ -11291,7 +11291,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  
  static void DescrambleTsPackets(stream_client_data *data, uint8_t *stream_buf, uint32_t bufLength, uint16_t packetSize, struct dvbcsa_bs_batch_s *tsbbatch)
  {
-@@ -665,6 +1356,31 @@ static void DescrambleTsPackets(stream_client_data *data, uint8_t *stream_buf, u
+@@ -666,6 +1357,31 @@ static void DescrambleTsPackets(stream_client_data *data, uint8_t *stream_buf, u
  		if (packetSize - offset < 1)
  			{ continue; }
  #ifdef MODULE_RADEGAST
@@ -11323,7 +11323,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  		if (data->ecm_pid && pid == data->ecm_pid) // Process the ECM data
  		{
  			// set to null pid
-@@ -774,6 +1490,9 @@ static void stream_client_disconnect(stream_client_conn_data *conndata)
+@@ -776,6 +1492,9 @@ static void stream_client_disconnect(stream_client_conn_data *conndata)
  	stream_cur_srvid[conndata->connid] = NO_SRVID_VALUE;
  #if DVBCSA_KEY_ECM
  	last_srvid[conndata->connid] = NO_SRVID_VALUE;
@@ -11333,7 +11333,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  #endif
  	SAFE_MUTEX_UNLOCK(&fixed_key_srvid_mutex);
  
-@@ -870,10 +1589,12 @@ static void *stream_client_handler(void *arg)
+@@ -872,10 +1591,12 @@ static void *stream_client_handler(void *arg)
  	uint8_t descrambling = 0;
  
  	struct timeb start, end;
@@ -11348,7 +11348,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  	struct dvbcsa_bs_batch_s *tsbbatch = NULL;
  
  	create_streamrelay_client(conndata);
-@@ -947,14 +1668,25 @@ static void *stream_client_handler(void *arg)
+@@ -949,14 +1670,25 @@ static void *stream_client_handler(void *arg)
  		if (data->srvid == 0) // We didn't get a srvid - Exit
  			{ break; }
  
@@ -11374,7 +11374,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  		SAFE_MUTEX_UNLOCK(&fixed_key_srvid_mutex);
  
  		cs_log("Stream client %i request. host=%s port=%d path=%s (%s)", conndata->connid, conndata->stream_host, cfg.stream_source_port, stream_path, !cfg.stream_client_source_host ? "config" : strchr(http_host,':') ? "http header" : "client ip");
-@@ -978,6 +1710,9 @@ static void *stream_client_handler(void *arg)
+@@ -980,6 +1712,9 @@ static void *stream_client_handler(void *arg)
  		data->have_cat_data = 0;
  		data->have_ecm_data = 0;
  		data->have_emm_data = 0;
@@ -11384,7 +11384,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  
  		while (!exit_oscam && clientStatus != -1 && streamConnectErrorCount < 3
  				&& streamDataErrorCount < 15)
-@@ -1002,6 +1737,18 @@ static void *stream_client_handler(void *arg)
+@@ -1004,6 +1739,18 @@ static void *stream_client_handler(void *arg)
  					&& (streamConnectErrorCount < 3 || streamDataErrorCount < 15))
  #endif
  			{
@@ -11403,7 +11403,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  				if (!streamrelay_client[conndata->connid] || streamrelay_client[conndata->connid]->kill)
  				{
  					clientStatus = -1;
-@@ -1108,9 +1855,26 @@ static void *stream_client_handler(void *arg)
+@@ -1110,9 +1857,26 @@ static void *stream_client_handler(void *arg)
  								clientStatus = -1;
  								break;
  							}
@@ -11432,7 +11432,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  								if (!descrambling)
  								{
  									if (cfg.stream_relay_buffer_time)
-@@ -1148,12 +1912,20 @@ static void *stream_client_handler(void *arg)
+@@ -1150,12 +1914,20 @@ static void *stream_client_handler(void *arg)
  
  	NULLFREE(http_buf);
  	NULLFREE(stream_buf);
@@ -11455,7 +11455,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  	NULLFREE(tsbbatch);
  	NULLFREE(data);
  
-@@ -1212,6 +1984,9 @@ static void *stream_server(void)
+@@ -1214,6 +1986,9 @@ static void *stream_server(void)
  		for (i = 0; i < STREAM_SERVER_MAX_CONNECTIONS; i++)
  		{
  			stream_cur_srvid[i] = NO_SRVID_VALUE;
@@ -11465,7 +11465,7 @@ index e137722bb0a84921ca80ab3dd5fa3a2cdefca398..2aa873ff066a4ef449c771f22e74ed4b
  		}
  		SAFE_MUTEX_UNLOCK(&fixed_key_srvid_mutex);
  
-@@ -1351,12 +2126,88 @@ void *streamrelay_handler(struct s_client *UNUSED(cl), uint8_t *UNUSED(mbuf), in
+@@ -1354,12 +2129,88 @@ void *streamrelay_handler(struct s_client *UNUSED(cl), uint8_t *UNUSED(mbuf), in
  			snprintf(authtmp, sizeof(authtmp), "%s:%s", cfg.stream_source_auth_user, cfg.stream_source_auth_password);
  			b64encode(authtmp, cs_strlen(authtmp), &stream_source_auth);
  		}
@@ -11668,10 +11668,10 @@ index f43ff5579f3bfd2fc00506f6e1cf42af5d1c8bf7..2f0e1b164291502d04732bb8d5666421
  
  #endif // MODULE_STREAMRELAY_H_
 diff --git a/module-webif-tpl.c b/module-webif-tpl.c
-index 96a7a4a6173a09e1d3a2390fefea264a98856521..395aaeb3dd2db75cf7c738dbe99c3414ddacdd4b 100644
+index a506c2735198039293b213583f30b7566ece62ab..9217b701407a7b00c65db2a1ec501e0dea4eab8e 100644
 --- a/module-webif-tpl.c
 +++ b/module-webif-tpl.c
-@@ -539,6 +539,7 @@ static const char *tpl_getUnparsedTpl_ref(const char *name, int8_t removeHeader,
+@@ -538,6 +538,7 @@ static const char *tpl_getUnparsedTpl_ref(const char *name, int8_t removeHeader,
  											check_conf(WITH_SSL, ptr2);
  											check_conf(WITH_STAPI, ptr2);
  											check_conf(WITH_STAPI5, ptr2);
@@ -11680,7 +11680,7 @@ index 96a7a4a6173a09e1d3a2390fefea264a98856521..395aaeb3dd2db75cf7c738dbe99c3414
  										if(ok == 0)
  										{
 diff --git a/module-webif.c b/module-webif.c
-index 175f82bb06fb39d742a4e2a736c2e92d57df1421..32fa08f4bb5502afafc98bc48b943d897b886789 100644
+index 71adea7ddc3164ec5d8be2867cf1057684feb20c..a43f2a3ce1f79abe534b7203eb3cc09c585d605b 100644
 --- a/module-webif.c
 +++ b/module-webif.c
 @@ -272,8 +272,9 @@ static void tpl_add_group_limit_vars(struct templatevars *vars)
@@ -12055,7 +12055,7 @@ index 576804c9c23db29752256eaa40ec28a2084e271d..6e1c71370ddc72268cbd2e50c7a06359
  	return "unknown";
  }
 diff --git a/oscam.c b/oscam.c
-index 020b1dd862c821dc4feeb4f6a3f3f1dba43449ec..193878880457c71d67b290c2994203745ba03b50 100644
+index 636bd7ade56e303df98f157bb80dfcf08dd533c3..67ead9dc8c92749963c01c53716f2e460dbffcf3 100644
 --- a/oscam.c
 +++ b/oscam.c
 @@ -44,6 +44,10 @@
@@ -12069,7 +12069,7 @@ index 020b1dd862c821dc4feeb4f6a3f3f1dba43449ec..193878880457c71d67b290c299420374
  #ifdef WITH_SSL
  #include <openssl/crypto.h>
  #include <openssl/ssl.h>
-@@ -466,6 +470,8 @@ static void write_versionfile(bool use_stdout)
+@@ -465,6 +469,8 @@ static void write_versionfile(bool use_stdout)
  #ifdef WITH_SIGNING
  	write_conf(WITH_SIGNING, "Binary signing support");
  #endif
@@ -12078,7 +12078,7 @@ index 020b1dd862c821dc4feeb4f6a3f3f1dba43449ec..193878880457c71d67b290c299420374
  	write_conf(WITH_CARDLIST, "Cardlist support");
  
  	fprintf(fp, "\n");
-@@ -1802,6 +1808,9 @@ const struct s_cardreader *cardreaders[] =
+@@ -1801,6 +1807,9 @@ const struct s_cardreader *cardreaders[] =
  #ifdef CARDREADER_STINGER
  	&cardreader_stinger,
  #endif
@@ -12088,7 +12088,7 @@ index 020b1dd862c821dc4feeb4f6a3f3f1dba43449ec..193878880457c71d67b290c299420374
  
  	NULL
  };
-@@ -1984,6 +1993,9 @@ int32_t main(int32_t argc, char *argv[])
+@@ -1983,6 +1992,9 @@ int32_t main(int32_t argc, char *argv[])
  
  	init_sidtab();
  	init_readerdb();

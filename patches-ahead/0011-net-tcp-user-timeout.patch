@@ -11,7 +11,7 @@ interruptions.
  1 file changed, 4 insertions(+), 1 deletion(-)
 
 diff --git a/oscam-net.c b/oscam-net.c
-index b29a66d178bf1a2687e09ce54ea2a86d6045d1f7..dcdf72c8229945a608d2a4fb27dfef9401ea79bd 100644
+index 02a1ac7acbe13c63af06873d93a003abb30f75e6..7c7e88bc0a4c30221d153f1fdf037c26d84bec80 100644
 --- a/oscam-net.c
 +++ b/oscam-net.c
 @@ -698,7 +698,10 @@ void setTCPTimeouts(int32_t sock)
