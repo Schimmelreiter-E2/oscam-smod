@@ -1,7 +1,7 @@
 MAINTAINER = "Schimmelreiter <Ziggy.SpaceRat@gmx.de>"
 SUMMARY = "OScam - Open Source Softcam - Schimmelreiter-Edition ${PV}"
 DESCRIPTION = "Combining the benefits of\n \
-- latest trunk\n \
+- latest oscam-master\n \
 - modern interface\n \
 - emu support\n \
 "

@@ -3412,7 +3412,7 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 	tpl_addVar(vars, TPLADD, "EMUAUPROVIDERS", value);
 	free_mk_t(value);
 
-	// Date-coded BISS keys (reader config is no API call any more in trunk)
+	// Date-coded BISS keys (reader config is no API call any more in oscam-master)
 	tpl_addVar(vars, TPLADD, "EMUDATECODEDENABLED", (rdr->emu_datecodedenabled == 1) ? "checked" : "");
 #endif
 
