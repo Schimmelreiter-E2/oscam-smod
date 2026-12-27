@@ -232,8 +232,12 @@ struct cc_data
 	LLIST *extended_ecm_idx;
 
 	// multics detection
-	int8_t multics_mode;
+	int8_t multics_mode; // 1 = seed seen, 2 = multics confirmed, 3 = multics "hellboy" confirmed
 	int8_t multics_version[2];
+
+	// newbox detection (taken from NCam)
+	int8_t newbox_mode; // 1 = seed seen, 2 = newbox confirmed
+	uint8_t newbox_version[2];
 
 	// stats:
 	int32_t num_hop1;

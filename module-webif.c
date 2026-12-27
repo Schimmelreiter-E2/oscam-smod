@@ -4428,7 +4428,12 @@ static void webif_add_client_proto(struct templatevars *vars, struct s_client *c
 			tpl_printf(vars, TPLADD, "CLIENTPROTOSORT", "%s (%s-%s)", proto, enc_ver, enc_bld);
 			if(is_multics)
 			{
-				tpl_printf(vars, TPLADD, "CLIENTPROTOTITLE", "Multics, revision r%d", cc->multics_version[0] | (cc->multics_version[1] << 8));
+				tpl_printf(vars, TPLADD, "CLIENTPROTOTITLE", "Multics%s, revision r%d", cc->multics_mode == 3 ? " Hellboy" : "",
+					(uint8_t)cc->multics_version[0] | ((uint8_t)cc->multics_version[1] << 8));
+			}
+			else if(cccam_client_newbox_mode(cl))
+			{
+				tpl_printf(vars, TPLADD, "CLIENTPROTOTITLE", "Newbox, revision r%d", cc->newbox_version[0] | (cc->newbox_version[1] << 8));
 			}
 #if defined(CS_CACHEEX_AIO) && defined(CS_CACHEEX)
 			else if(aio_state)
@@ -4447,7 +4452,7 @@ static void webif_add_client_proto(struct templatevars *vars, struct s_client *c
 				char picon_name[64];
 				if(is_multics)
 				{
-					int32_t mrev = cc->multics_version[0] | (cc->multics_version[1] << 8);
+					int32_t mrev = (uint8_t)cc->multics_version[0] | ((uint8_t)cc->multics_version[1] << 8);
 					snprintf(picon_name, sizeof(picon_name), "%s_r_%d", picon_proto, mrev);
 					if(picon_exists(picon_name))
 					{

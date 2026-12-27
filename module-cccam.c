@@ -1038,8 +1038,8 @@ int32_t cc_send_cli_data(struct s_client *cl)
 	memcpy(buf + 29, rdr->cc_version, sizeof(rdr->cc_version)); // cccam version (ascii)
 	memcpy(buf + 61, rdr->cc_build, sizeof(rdr->cc_build)); // build number (ascii)
 
-	// multics seed already detected, now send multics 'WHO' for getting and confirming multics server
-	if(cc->multics_mode == 1)
+	// multics or newbox seed already detected, now send multics 'WHO' for getting and confirming the server
+	if(cc->multics_mode == 1 || cc->newbox_mode == 1)
 	{
 		memcpy(buf + 57, "W", 1);
 		memcpy(buf + 58, "H", 1);
@@ -2810,10 +2810,28 @@ int32_t cc_parse_msg(struct s_client *cl, uint8_t *buf, int32_t l)
 				// multics server response
 				if(data[33] == 'M' && data[34] == 'C' && data[35] == 'S')
 				{
-					cc->multics_mode = 2; // multics server finaly confirmed.
-					cc->multics_version[0] = data[37];
-					cc->multics_version[1] = data[38];
-					cs_log_dbg(D_READER, "multics detected: %s!", getprefix());
+					if(data[31] == 'H' && data[32] == 'B') // multics "hellboy" (taken from NCam)
+					{
+						cc->multics_mode = 3;
+						cc->multics_version[0] = data[29];
+						cc->multics_version[1] = data[30];
+						cs_log_dbg(D_READER, "multics hellboy detected: %s!", getprefix());
+					}
+					else
+					{
+						cc->multics_mode = 2; // multics server finaly confirmed.
+						cc->multics_version[0] = data[37];
+						cc->multics_version[1] = data[38];
+						cs_log_dbg(D_READER, "multics detected: %s!", getprefix());
+					}
+				}
+				// newbox server response (taken from NCam)
+				else if(data[33] == 'N' && data[34] == 'B' && data[35] == 'x')
+				{
+					cc->newbox_mode = 2; // newbox server finally confirmed
+					cc->newbox_version[0] = data[37];
+					cc->newbox_version[1] = data[38];
+					cs_log_dbg(D_READER, "newbox detected: %s!", getprefix());
 				}
 
 				cs_writeunlock(__func__, &cc->cards_busy);
@@ -4743,10 +4761,24 @@ int32_t cc_cli_connect(struct s_client *cl)
 	uint8_t b = data[4] + (data[5] ^ 'C') + data[6];
 	uint8_t c = data[8] + data[9] + (data[10] ^ 'S');
 
+	// detect newbox seed (taken from NCam)
+	uint8_t d = (data[0] ^ 'N') + data[1] + data[2];
+	uint8_t e = data[4] + (data[5] ^ 'B') + data[6];
+	uint8_t f = data[8] + data[9] + (data[10] ^ 'x');
+
+	// a new connection: what the last one found out about the server no longer counts
+	cc->multics_mode = 0;
+	cc->newbox_mode = 0;
+
 	if((a == data[3]) && (b == data[7]) && (c == data[11]))
 	{
 		cc->multics_mode = 1; // detected multics seed
 		cs_log_dbg(D_READER, "multics seed detected: %s", rdr->label);
+	}
+	else if((d == data[3]) && (e == data[7]) && (f == data[11]))
+	{
+		cc->newbox_mode = 1; // detected newbox seed
+		cs_log_dbg(D_READER, "newbox seed detected: %s", rdr->label);
 	}
 
 	cc_xor(data); // XOR init bytes with 'CCcam'
@@ -5099,7 +5131,12 @@ bool cccam_client_extended_mode(struct s_client *cl)
 
 bool cccam_client_multics_mode(struct s_client *cl)
 {
-	return cl && cl->cc && ((struct cc_data *)cl->cc)->multics_mode == 2;
+	return cl && cl->cc && ((struct cc_data *)cl->cc)->multics_mode >= 2;
+}
+
+bool cccam_client_newbox_mode(struct s_client *cl)
+{
+	return cl && cl->cc && ((struct cc_data *)cl->cc)->newbox_mode == 2;
 }
 
 static int32_t compare_cards_by_hop(struct cc_card **pcard1, struct cc_card **pcard2)
