@@ -1,0 +1,28 @@
+Subject: net: lower the TCP user timeout from 60 to 20 seconds
+
+With TCP_USER_TIMEOUT set, the kernel closes a connection once the peer
+has not acknowledged anything for that long, and this also replaces the
+keepalive probe count. So the 60 seconds were the time a reader needed
+to notice that the line to its server was dead - in the live test of
+the address failover 66 of 76 seconds. 20 seconds still ride out short
+interruptions.
+---
+ oscam-net.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/oscam-net.c b/oscam-net.c
+index b29a66d178bf1a2687e09ce54ea2a86d6045d1f7..dcdf72c8229945a608d2a4fb27dfef9401ea79bd 100644
+--- a/oscam-net.c
++++ b/oscam-net.c
+@@ -698,7 +698,10 @@ void setTCPTimeouts(int32_t sock)
+ 	}
+ 
+ #if defined(TCP_USER_TIMEOUT)
+-	int timeout = 60000; // RFC 5482 user timeout in milliseconds
++	// RFC 5482 user timeout in milliseconds: a connection whose peer does not acknowledge anything
++	// for this long is closed. This is also what ends a connection after its keepalive packets stay
++	// unanswered, so it decides how fast a reader notices a dead line and can move on.
++	int timeout = 20000;
+ 	setsockopt(sock, SOL_TCP, TCP_USER_TIMEOUT, (char *) &timeout, sizeof(timeout));
+ #endif
+ }

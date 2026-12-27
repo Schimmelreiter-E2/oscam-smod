@@ -1,7 +1,20 @@
-diff -Nur oscam-svn-modern-zeroconf-emu-icam/module-dvbapi.c oscam-svn-modern-zeroconf-emu-icam-sogno/module-dvbapi.c
---- oscam-svn-modern-zeroconf-emu-icam/module-dvbapi.c	2022-12-30 19:23:46.317945224 +0100
-+++ oscam-svn-modern-zeroconf-emu-icam-sogno/module-dvbapi.c	2022-12-30 19:25:43.415112564 +0100
-@@ -352,7 +352,7 @@
+Subject: sogno: dvbapi for Sogno and Unibox receivers
+
+The dvbapi box type "sogno" (BOXTYPE_SOGNO): the stream pids are enabled
+and disabled on the CA devices the way these receivers need it. The box
+type is set by itself on sogno-8800hd and unibox-hde, as reported by
+/proc/stb/info/boxtype.
+---
+ module-dvbapi.c       | 111 +++++++++++++++++++++++++++++++++++++++++++++++++++-------------------
+ module-dvbapi.h       |   3 +-
+ oscam-config-global.c |  23 +++++++++++++++
+ 3 files changed, 107 insertions(+), 30 deletions(-)
+
+diff --git a/module-dvbapi.c b/module-dvbapi.c
+index f3a4804f4b3736d3f814e3153af664c6f73cdf93..f46121c6b73f8639f0e4e95190734ed95ec54765 100644
+--- a/module-dvbapi.c
++++ b/module-dvbapi.c
+@@ -354,7 +354,7 @@ struct s_dvbapi_priority *dvbapi_priority;
  struct s_client *dvbapi_client;
  
  const char *boxdesc[] = { "none", "dreambox", "duckbox", "ufs910", "dbox2", "ipbox", "ipbox-pmt",
@@ -10,7 +23,7 @@ diff -Nur oscam-svn-modern-zeroconf-emu-icam/module-dvbapi.c oscam-svn-modern-ze
  
  // when updating devices[BOX_COUNT] make sure to update these index defines
  #define BOX_INDEX_QBOXHD 0
-@@ -1718,12 +1718,19 @@
+@@ -1740,12 +1740,19 @@ int32_t dvbapi_stop_filternum(int32_t demux_id, int32_t num, uint32_t msgid)
  
  							if(!match)
  							{
@@ -34,7 +47,7 @@ diff -Nur oscam-svn-modern-zeroconf-emu-icam/module-dvbapi.c oscam-svn-modern-ze
  									}
  								}
  							}
-@@ -2387,46 +2394,92 @@
+@@ -2415,46 +2422,92 @@ void dvbapi_set_pid(int32_t demux_id, int32_t num, uint32_t idx, bool enable, bo
  						action != FOUND_STREAMPID_INDEX && action != ADDED_STREAMPID_INDEX &&
  						action != REMOVED_STREAMPID_INDEX)
  					{
@@ -150,10 +163,11 @@ diff -Nur oscam-svn-modern-zeroconf-emu-icam/module-dvbapi.c oscam-svn-modern-ze
 +								}
  								newidx = INDEX_INVALID; // flag this takeover / new index as handled
  							}
- 
-diff -Nur oscam-svn-modern-zeroconf-emu-icam/module-dvbapi.h oscam-svn-modern-zeroconf-emu-icam-sogno/module-dvbapi.h
---- oscam-svn-modern-zeroconf-emu-icam/module-dvbapi.h	2022-12-30 18:47:13.382386277 +0100
-+++ oscam-svn-modern-zeroconf-emu-icam-sogno/module-dvbapi.h	2022-12-30 19:25:43.415112564 +0100
+ #ifdef WITH_EXTENDED_CW
+diff --git a/module-dvbapi.h b/module-dvbapi.h
+index bbcc192ff1d49017a3f01ea43781e6ce9f471fa7..d0fa7f5726e1a658226a308abc829d342674cc77 100644
+--- a/module-dvbapi.h
++++ b/module-dvbapi.h
 @@ -42,7 +42,8 @@
  #define BOXTYPE_PC         11
  #define BOXTYPE_PC_NODMX   12
@@ -164,3 +178,37 @@ diff -Nur oscam-svn-modern-zeroconf-emu-icam/module-dvbapi.h oscam-svn-modern-ze
  #define DMXMD5HASHSIZE     16 // use MD5()
  
  // we store the results of remove_streampid_from_list()
+diff --git a/oscam-config-global.c b/oscam-config-global.c
+index dd32d273a2e9779f454b8bf31e57eb8f6583def6..4da0772ae2a735e59f6d2579d8a6f8e7961b4a46 100644
+--- a/oscam-config-global.c
++++ b/oscam-config-global.c
+@@ -1431,6 +1431,29 @@ extern const char *boxdesc[];
+ 
+ static void dvbapi_boxtype_fn(const char *token, char *value, void *UNUSED(setting), FILE *f)
+ {
++#if defined(__linux__)
++        char boxtype[128];
++        boxtype[0] = 0;
++
++	FILE *p = fopen("/proc/stb/info/boxtype", "r");
++	if (p) {
++		while (fgets(boxtype, sizeof(boxtype), p)) {
++			if (strstr(boxtype,"\n")) {
++				boxtype[strlen(boxtype)-1] = '\0';
++				break;
++			}
++		}
++		fclose(p);
++	}
++        if (boxtype[0]) {
++		if(!strcasecmp(boxtype, "sogno-8800hd") || !strcasecmp(boxtype, "unibox-hde")) {
++			value = "sogno";
++			cfg.dvbapi_boxtype = 14;
++			return;
++		}
++	}
++#endif
++
+ 	if(value)
+ 	{
+ 		int i;

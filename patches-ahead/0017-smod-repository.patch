@@ -1,0 +1,2881 @@
+Subject: smod-repository: what the repository has besides the source
+
+README.md, LICENSE, the builds on GitHub (.github), the scripts to
+follow oscam-master and to maintain this series (scripts), sample
+recipes for bitbake (sample-bb), sample configuration and a start script
+(files).
+---
+ .github/scripts/common.sh                                      | 147 +++++++
+ .github/scripts/linux-cross.conf                               |  71 +++
+ .github/scripts/linux-cross.sh                                 | 181 ++++++++
+ .github/scripts/windows-cygwin.sh                              | 130 ++++++
+ .github/workflows/linux-cross.yml                              | 100 +++++
+ .github/workflows/main.yml                                     |  56 +++
+ .github/workflows/windows-cygwin.yml                           | 103 +++++
+ .gitignore                                                     |   2 +
+ .travis.yml                                                    |   2 +
+ LICENSE                                                        | 674 +++++++++++++++++++++++++++++
+ README.md                                                      | 136 +++---
+ files/SoftCam.Key                                              |   1 +
+ files/oscam.constcw                                            | 366 ++++++++++++++++
+ files/oscam.dvbapi                                             |  51 +++
+ files/oscam.server                                             | 188 ++++++++
+ files/softcam.oscam                                            |  87 ++++
+ sample-bb/enigma2-plugin-softcams-oscam-schimmelreiter-ipv4.bb |  12 +
+ sample-bb/enigma2-plugin-softcams-oscam-schimmelreiter.bb      |  13 +
+ sample-bb/oscam-schimmelreiter.inc                             | 106 +++++
+ scripts/git-up.sh                                              |  83 ++++
+ scripts/modern-up.sh                                           |  15 +
+ scripts/patches.sh                                             | 193 +++++++++
+ 22 files changed, 2638 insertions(+), 79 deletions(-)
+
+diff --git a/.github/scripts/common.sh b/.github/scripts/common.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..26f5b5ca86262095a2c6435ab2de6dd659225c17
+--- /dev/null
++++ b/.github/scripts/common.sh
+@@ -0,0 +1,147 @@
++# Shared by the build scripts in this directory. Sourced, not run.
++#
++# Private builds: the card list patch holds card keys and is not part of this
++# repository. If the secret CARDLIST_PATCH (the patch, gzip + base64) is set,
++# it is applied before the build. A binary built that way contains these keys,
++# so its archive is encrypted with the secret PACKAGE_PASSWORD.
++#
++# Nothing of the patch may get into the log: no command here prints it, and
++# csctapi/cardlist.c is compiled with the compiler output hidden, because compiler
++# messages quote source lines.
++
++set -Eeuo pipefail
++
++die()
++{
++	echo "error: $*" >&2
++	exit 1
++}
++
++# No silent end: say where it stopped (the line only, commands can contain secrets)
++trap 'echo "error: stopped in line $LINENO of ${BASH_SOURCE[0]##*/}" >&2' ERR
++
++# The runner images have the Android NDK installed and say so in the environment. The Makefile
++# takes these variables for an Android build and then doesn't link the built-in SoftCam.Key,
++# which the code still expects: undefined references to _binary_SoftCam_Key_start.
++unset ANDROID_NDK ANDROID_STANDALONE_TOOLCHAIN
++
++# Take the secrets out of the environment of everything that is started from here
++cardlist_patch=${CARDLIST_PATCH:-}
++package_password=${PACKAGE_PASSWORD:-}
++unset CARDLIST_PATCH PACKAGE_PASSWORD
++# as typed, without a line end the form may have added
++package_password=${package_password%$'\n'}
++package_password=${package_password%$'\r'}
++
++private=0
++if [ -n "$cardlist_patch" ]; then
++	[ -n "$package_password" ] || die "CARDLIST_PATCH is set, but PACKAGE_PASSWORD is not: not building a package with the card list in it"
++	private=1
++fi
++
++# What these builds have in addition to the configuration in the repository
++enable_extra_options()
++{
++	./config.sh --enable LCDSUPPORT LEDSUPPORT > /dev/null
++}
++
++# Applies the card list patch to the work tree, if this is a private build
++apply_cardlist_patch()
++{
++	[ "$private" = 1 ] || return 0
++	echo "Applying the card list patch"
++	local patch_file status=0
++	patch_file=$(mktemp)
++	if ! printf '%s' "$cardlist_patch" | base64 -d 2> /dev/null | gunzip > "$patch_file" 2> /dev/null; then
++		rm -f "$patch_file"
++		die "CARDLIST_PATCH can't be decoded (expected: the patch, gzip, then base64)"
++	fi
++	# try it first: a patch that fails half way leaves parts of itself in reject files
++	if ! patch -p1 -s --dry-run < "$patch_file" > /dev/null 2>&1; then
++		rm -f "$patch_file"
++		die "the card list patch doesn't apply to this source (csctapi/cardlist.c: $(git ls-files --eol csctapi/cardlist.c | tr -s ' \t' ' '))"
++	fi
++	patch -p1 -s --no-backup-if-mismatch < "$patch_file" > /dev/null 2>&1 || status=$?
++	rm -f "$patch_file"
++	[ "$status" = 0 ] || die "the card list patch doesn't apply to this source"
++}
++
++# make_variable <name> <make arguments>: the value the Makefile gives a variable
++make_variable()
++{
++	local name=$1
++	shift
++	make "$@" -pn 2> /dev/null | sed -n "s/^$name := //p" | head -n 1 || true
++}
++
++# compile_cardlist_quietly <make arguments>: in a private build, compiles csctapi/cardlist.c for the
++# build these arguments describe, with the compiler output hidden. The build that follows
++# finds the object up to date.
++compile_cardlist_quietly()
++{
++	[ "$private" = 1 ] || return 0
++	echo "Compiling csctapi/cardlist.c (compiler output hidden)"
++	local objdir
++	objdir=$(make_variable OBJDIR "$@")
++	[ -n "$objdir" ] || die "can't find out the object directory"
++	mkdir -p "$objdir/csctapi"
++	make "$@" "$objdir/csctapi/cardlist.o" > /dev/null 2>&1 || die "csctapi/cardlist.c doesn't compile with the patch"
++}
++
++# pack_archive <archive> <directory>: packs the files of the directory into a 7z archive,
++# encrypted (the file names too) if this is a private build
++pack_archive()
++{
++	local archive=$1 dir=$2 log options=()
++	[ "$private" = 0 ] || options=(-mhe=on -p"$package_password")
++	mkdir -p "$(dirname "$archive")"
++	rm -f "$archive"
++	log=$(mktemp)
++	# Run from here, not from inside the directory: on Cygwin a program started there loads
++	# the copy of cygwin1.dll that lies in it instead of the one of the installation, and
++	# dies without a word.
++	if ! 7z a -t7z ${options[@]+"${options[@]}"} "$archive" "$dir"/* > "$log" 2>&1; then
++		cat "$log" >&2
++		rm -f "$log"
++		die "7z failed"
++	fi
++	rm -f "$log"
++	if [ "$private" = 1 ]; then
++		7z t -p"$package_password" "$archive" > /dev/null 2>&1 || die "the archive can't be read back"
++		echo "Packed and encrypted: $archive"
++	else
++		echo "Packed: $archive"
++	fi
++}
++
++# build_version: sets smod_version, e.g. 2.26.12-12091-802+git+13630+c0e2a2f (as in the names
++# the Makefile gives the binaries), and release_tag, the tag of the release this build goes to
++build_version()
++{
++	local rev
++	rev=$(./config.sh --oscam-revision | cut -d '+' -f 1-3) # git+<number of commits>+<commit>
++	smod_version=$(./config.sh --oscam-version)+$rev
++	release_tag=build-$(echo "$rev" | cut -d '+' -f 2)-$(echo "$rev" | cut -d '+' -f 3)
++}
++
++# set_build_outputs <archive>: what the workflow needs to upload the archive and to add it
++# to the release of this build
++set_build_outputs()
++{
++	build_version
++	set_output archive "$1"
++	set_output file "$(basename "$1")"
++	set_output version "$smod_version"
++	set_output tag "$release_tag"
++}
++
++# set_output <name> <value>: an output of the workflow step
++set_output()
++{
++	[ -n "${GITHUB_OUTPUT:-}" ] || return 0
++	local file=$GITHUB_OUTPUT
++	case "$(uname -s)" in
++		CYGWIN*) file=$(cygpath -u "$file") ;;
++	esac
++	echo "$1=$2" >> "$file"
++}
+diff --git a/.github/scripts/linux-cross.conf b/.github/scripts/linux-cross.conf
+new file mode 100644
+index 0000000000000000000000000000000000000000..d0f1810b6513632a14f7b7b031e1fcf5f83508fc
+--- /dev/null
++++ b/.github/scripts/linux-cross.conf
+@@ -0,0 +1,71 @@
++# Toolchains and libraries of the Linux builds, read by linux-cross.sh.
++#
++# The workflow keeps the unpacked toolchains, with the libraries built into
++# them, in a cache. The key of that cache is the hash of this file: change
++# something here and everything is fetched and built again.
++
++# The architectures to build, in this order
++ARCHS="mips32el aarch64 cortexa15hf x86_64"
++
++# Toolchains: https://toolchains.bootlin.com (gcc with glibc). Their age decides
++# on which systems the binaries start: the glibc there must not be older.
++BOOTLIN_URL=https://toolchains.bootlin.com/downloads/releases/toolchains
++
++# Libraries, linked statically into the binaries
++OPENSSL_VERSION=3.5.10
++OPENSSL_SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
++LIBUSB_VERSION=1.0.29
++LIBUSB_SHA256=5977fc950f8d1395ccea9bd48c06b3f808fd3c2c961b44b0c2e6e29fc3a70a85
++
++# arch_settings <architecture>: what linux-cross.sh needs to know about one of them
++#   tc_dir, tc_name, tc_sha256  the toolchain at $BOOTLIN_URL
++#   prefix                      the prefix of its tools
++#   openssl_target              the name OpenSSL has for the platform
++#   arch_cflags                 compiler options that select the processor
++#   qemu                        the emulator that can run the result (empty: runs as it is)
++arch_settings()
++{
++	arch_cflags=
++	qemu=
++	case "$1" in
++		mips32el)
++			# MIPS32 little endian with FPU: the receivers with Broadcom MIPS processors
++			tc_dir=mips32el
++			tc_name=mips32el--glibc--stable-2018.11-1
++			tc_sha256=5b838521093a9b8c521ff518cc33e80ce8649b1c795013a47e167b79c175c049
++			prefix=mipsel-buildroot-linux-gnu-
++			openssl_target=linux-mips32
++			qemu=qemu-mipsel-static
++			;;
++		aarch64)
++			tc_dir=aarch64
++			tc_name=aarch64--glibc--stable-2018.11-1
++			tc_sha256=abae0522480b9f37ff6cee4249e147e7cb78e1997cc6f76dba7e0fb8ec04221d
++			prefix=aarch64-buildroot-linux-gnu-
++			openssl_target=linux-aarch64
++			qemu=qemu-aarch64-static
++			;;
++		cortexa15hf)
++			# ARMv7 hard float, Cortex-A15 with NEON and VFPv4: Vu+ Ultimo 4K and the other
++			# receivers that OpenEmbedded builds as cortexa15hf-neon-vfpv4
++			tc_dir=armv7-eabihf
++			tc_name=armv7-eabihf--glibc--stable-2018.11-1
++			tc_sha256=c8d4d3ca70442652e0e72f57ae6e878375640508f1e08de3152f63414c43b2e4
++			prefix=arm-buildroot-linux-gnueabihf-
++			openssl_target=linux-armv4
++			arch_cflags="-mcpu=cortex-a15 -mfpu=neon-vfpv4 -mfloat-abi=hard"
++			qemu="qemu-arm-static -cpu cortex-a15"
++			;;
++		x86_64)
++			# any x86-64 processor; this toolchain is the oldest one Bootlin has for that
++			tc_dir=x86-64
++			tc_name=x86-64--glibc--stable-2021.11-5
++			tc_sha256=6fe812add925493ea0841365f1fb7ca17fd9224bab61a731063f7f12f3a621b0
++			prefix=x86_64-buildroot-linux-gnu-
++			openssl_target=linux-x86_64
++			;;
++		*)
++			return 1
++			;;
++	esac
++}
+diff --git a/.github/scripts/linux-cross.sh b/.github/scripts/linux-cross.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..f598458975aa98b36d5b8d4240726ec5b04305bf
+--- /dev/null
++++ b/.github/scripts/linux-cross.sh
+@@ -0,0 +1,181 @@
++#!/bin/bash
++#
++# Builds oscam for Linux on several architectures and packs the binaries, named
++# oscam_<architecture>, into one 7z archive. Called by the workflow
++# .github/workflows/linux-cross.yml.
++#
++# Usage: linux-cross.sh [architecture...]      (default: all in linux-cross.conf)
++#
++# Each binary is built with a toolchain of its own (linux-cross.conf). OpenSSL
++# and libusb are built for that toolchain first and linked statically, so a
++# binary needs nothing on its system but the C library, which has to be at
++# least as new as the one of the toolchain.
++#
++# About private builds with the card list patch see common.sh.
++
++here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
++. "$here/common.sh"
++. "$here/linux-cross.conf"
++
++# The toolchains with the libraries built into them: kept between runs by the workflow
++cross_dir=${CROSS_DIR:-$HOME/oscam-cross}
++jobs=$(nproc)
++if [ $# -gt 0 ]; then
++	archs=$*
++else
++	archs=$ARCHS
++fi
++
++# fetch <url> <sha256> <file>
++fetch()
++{
++	curl -fsSL --retry 3 -o "$3" "$1" || die "can't download $1"
++	echo "$2  $3" | sha256sum -c --status - || die "wrong checksum: $1"
++}
++
++# Unpacks the toolchain of $arch and builds the libraries into its sysroot, unless that has
++# been done already. Sets tc (its directory) and sysroot.
++setup_toolchain()
++{
++	tc=$cross_dir/$arch
++	if [ ! -f "$tc/.ready" ]; then
++		local tmp log
++		tmp=$(mktemp -d)
++		log=$tmp/build.log
++
++		echo "[$arch] Fetching the toolchain $tc_name"
++		rm -rf "$tc"
++		mkdir -p "$tc"
++		fetch "$BOOTLIN_URL/$tc_dir/tarballs/$tc_name.tar.bz2" "$tc_sha256" "$tmp/toolchain.tar.bz2"
++		tar -xjf "$tmp/toolchain.tar.bz2" -C "$tc" --strip-components=1
++		rm -f "$tmp/toolchain.tar.bz2"
++		[ ! -x "$tc/relocate-sdk.sh" ] || "$tc/relocate-sdk.sh" > /dev/null
++		sysroot=$("$tc/bin/${prefix}gcc" -print-sysroot)
++		[ -d "$sysroot/usr/include" ] || die "[$arch] the toolchain has no sysroot"
++
++		echo "[$arch] Building OpenSSL $OPENSSL_VERSION"
++		fetch "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz" \
++			"$OPENSSL_SHA256" "$tmp/openssl.tar.gz"
++		mkdir "$tmp/openssl"
++		tar -xzf "$tmp/openssl.tar.gz" -C "$tmp/openssl" --strip-components=1
++		# only the libraries, only static, and without the parts that load code at run time
++		# shellcheck disable=SC2086
++		(cd "$tmp/openssl" \
++			&& ./Configure "$openssl_target" --cross-compile-prefix="$tc/bin/$prefix" \
++				--prefix=/usr --libdir=lib --openssldir=/etc/ssl \
++				no-shared no-tests no-docs no-apps no-engine no-dso no-async no-comp $arch_cflags \
++			&& make -j"$jobs" build_libs \
++			&& make install_dev DESTDIR="$sysroot") > "$log" 2>&1 || {
++			tail -n 40 "$log" >&2
++			die "[$arch] OpenSSL doesn't build"
++		}
++
++		echo "[$arch] Building libusb $LIBUSB_VERSION"
++		fetch "https://github.com/libusb/libusb/releases/download/v$LIBUSB_VERSION/libusb-$LIBUSB_VERSION.tar.bz2" \
++			"$LIBUSB_SHA256" "$tmp/libusb.tar.bz2"
++		mkdir "$tmp/libusb"
++		tar -xjf "$tmp/libusb.tar.bz2" -C "$tmp/libusb" --strip-components=1
++		(cd "$tmp/libusb" \
++			&& ./configure --host="${prefix%-}" --prefix=/usr --enable-static --disable-shared --disable-udev \
++				CC="$tc/bin/${prefix}gcc" CFLAGS="-O2 $arch_cflags" \
++			&& make -j"$jobs" \
++			&& make install DESTDIR="$sysroot") > "$log" 2>&1 || {
++			tail -n 40 "$log" >&2
++			die "[$arch] libusb doesn't build"
++		}
++
++		rm -rf "$tmp"
++		touch "$tc/.ready"
++	fi
++	sysroot=$("$tc/bin/${prefix}gcc" -print-sysroot)
++}
++
++# Runs the binary of $arch: under the emulator, with the libraries of the toolchain
++run_binary()
++{
++	local file=$1
++	shift
++	if [ -z "$qemu" ]; then
++		"$file" "$@"
++	else
++		# shellcheck disable=SC2086
++		$qemu -L "$sysroot" "$file" "$@"
++	fi
++}
++
++enable_extra_options
++apply_cardlist_patch
++
++stage=$(mktemp -d)
++details=$(mktemp)
++
++for arch in $archs; do
++	arch_settings "$arch" || die "unknown architecture: $arch"
++	setup_toolchain
++
++	make_args=(CROSS_DIR="$tc/bin/" CROSS="$prefix" USE_SSL=1 USE_LIBUSB=1 CONF_DIR=/etc/tuxbox/config/oscam)
++	[ -z "$arch_cflags" ] || make_args+=(EXTRA_CFLAGS="$arch_cflags")
++	# OpenSSL needs 64 bit atomic operations, which 32 bit processors get from libatomic.
++	# Given as a file, it is linked statically, and only if something needs it.
++	# shellcheck disable=SC2086
++	atomic=$("$tc/bin/${prefix}gcc" $arch_cflags -print-file-name=libatomic.a)
++	[ ! -f "$atomic" ] || make_args+=(EXTRA_LIBS="$atomic")
++
++	compile_cardlist_quietly "${make_args[@]}"
++	echo "[$arch] Building oscam"
++	make "${make_args[@]}" -j"$jobs"
++
++	built=$(make_variable OSCAM_BIN "${make_args[@]}")
++	[ -n "$built" ] && [ -f "$built" ] || die "[$arch] no oscam binary"
++	out=$stage/oscam_$arch
++	cp "$built" "$out"
++
++	# Test: it starts and says what it is
++	if [ -n "$qemu" ] && ! command -v "${qemu%% *}" > /dev/null 2>&1; then
++		die "[$arch] ${qemu%% *} is missing, can't test the binary"
++	fi
++	run_binary "$out" -V > "$stage/version.txt" 2>&1 || {
++		code=$?
++		head -n 20 "$stage/version.txt" >&2
++		die "[$arch] the binary doesn't start (exit code $code)"
++	}
++	grep -q '^Version:' "$stage/version.txt" || die "[$arch] the binary starts, but doesn't say its version"
++
++	{
++		echo "oscam_$arch"
++		echo "  target:      $("$tc/bin/${prefix}gcc" -dumpmachine), $tc_name"
++		echo "  processor:   ${arch_cflags:-the default of the toolchain}"
++		echo "  needs:       $("$tc/bin/${prefix}readelf" -d "$out" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')"
++		echo "  glibc:       $("$tc/bin/${prefix}objdump" -T "$out" | grep -o 'GLIBC_[0-9.]*' | sort -u -V | tail -n 1 | sed 's/GLIBC_//') or newer"
++		echo "  size:        $(stat -c %s "$out") bytes"
++		echo
++	} >> "$details"
++	# the build information of the last one goes into BUILD.txt; they only differ in the target
++	mv "$stage/version.txt" "$details.version"
++done
++
++build_version
++name=oscam-$smod_version-linux
++
++{
++	echo "$name"
++	echo
++	echo "commit:    $(git rev-parse HEAD)"
++	echo "built:     $(date -u '+%Y-%m-%d %H:%M UTC')"
++	if [ "$private" = 1 ]; then
++		echo "card list: private patch applied"
++	else
++		echo "card list: as in the repository"
++	fi
++	echo "libraries: OpenSSL $OPENSSL_VERSION, libusb $LIBUSB_VERSION (inside the binaries)"
++	echo
++	cat "$details"
++	cat "$details.version"
++} > "$stage/BUILD.txt"
++rm -f "$details" "$details.version"
++cat "$stage/BUILD.txt"
++
++archive=upload/$name.7z
++pack_archive "$archive" "$stage"
++rm -rf "$stage"
++set_build_outputs "$archive"
+diff --git a/.github/scripts/windows-cygwin.sh b/.github/scripts/windows-cygwin.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..5873cbc6f7fe7af5b898d3c3c850dceac6877d62
+--- /dev/null
++++ b/.github/scripts/windows-cygwin.sh
+@@ -0,0 +1,130 @@
++#!/bin/bash
++#
++# Builds oscam for Windows with Cygwin and packs the binary together with the
++# Cygwin DLLs it needs into one 7z archive. Called by the workflow
++# .github/workflows/windows-cygwin.yml and meant to run in a Cygwin shell.
++#
++# About private builds with the card list patch see common.sh.
++
++cygwin=0
++case "$(uname -s)" in
++	CYGWIN*)
++		cygwin=1
++		# Cygwin tools only: the runner has other compilers, another make, patch and git in its PATH
++		PATH=/usr/bin:$(cygpath "$SYSTEMROOT")/system32
++		export PATH
++		mkdir -p "$HOME"
++		;;
++esac
++
++. "$(dirname "${BASH_SOURCE[0]}")/common.sh"
++
++if [ "$cygwin" = 1 ]; then
++	# the checkout was made by another git, as another owner
++	git config --global --add safe.directory '*'
++	# The checkout was made by Git for Windows. Write the files again with this git and
++	# without any conversion of line endings: the first run of this job could not apply
++	# the card list patch to the checkout as it was, and could after this.
++	echo "Files checked out with CRLF instead of LF: $(git ls-files --eol | grep -c 'i/lf *w/crlf' || true)"
++	git config core.autocrlf false
++	git checkout-index --force --all
++fi
++
++make_args=(USE_SSL=1 USE_LIBUSB=1 USE_PCSC=1)
++
++enable_extra_options
++apply_cardlist_patch
++compile_cardlist_quietly "${make_args[@]}"
++
++echo "Building"
++make "${make_args[@]}" -j"$(nproc)"
++
++# The stripped binary, whatever suffix the build gave it
++find_bin()
++{
++	local f
++	for f in Distribution/"$1"-*; do
++		case "$f" in
++			*.debug | *.debug.exe) ;;
++			*)
++				if [ -f "$f" ]; then
++					echo "$f"
++					return 0
++				fi
++				;;
++		esac
++	done
++	return 0
++}
++
++echo "Packing"
++oscam_bin=$(find_bin oscam)
++[ -n "$oscam_bin" ] || die "no oscam binary in Distribution/"
++smargo_bin=$(find_bin list_smargo)
++
++# oscam-<version>-<target>, without the ".exe" the Makefile puts into the name
++name=$(basename "$oscam_bin")
++name=${name//.exe/}
++
++stage=$(mktemp -d)
++
++# Does the binary start at all? Here it still uses the DLLs of this Cygwin installation.
++"$oscam_bin" -V > "$stage/version.txt" 2>&1 || {
++	code=$?
++	cat "$stage/version.txt" >&2
++	[ "$cygwin" = 0 ] || cygcheck "$oscam_bin" >&2 || true
++	die "the built oscam doesn't start (exit code $code)"
++}
++
++cp "$oscam_bin" "$stage/oscam.exe"
++[ -z "$smargo_bin" ] || cp "$smargo_bin" "$stage/list_smargo.exe"
++
++if [ "$cygwin" = 1 ]; then
++	# The Cygwin DLLs the binaries are linked to
++	dlls=$(ldd "$stage"/*.exe | awk '$3 ~ /^\/usr\/bin\/.*\.dll$/ { print $3 }' | sort -u) \
++		|| die "can't find out which DLLs the binaries need"
++	[ -n "$dlls" ] || die "the binaries need no Cygwin DLL at all, that can't be right"
++	for dll in $dlls; do
++		cp "$dll" "$stage/"
++	done
++
++	# The real test of the package: started by Windows itself, with nothing of Cygwin in the
++	# PATH, oscam.exe has to find all it needs next to itself. (Started from this shell it
++	# would be a child of another copy of cygwin1.dll, which doesn't work.)
++	(cd "$stage" && PATH=$(cygpath "$SYSTEMROOT")/system32 cmd /c 'oscam.exe -V') > "$stage/started.txt" 2>&1 || {
++		code=$?
++		cat "$stage/started.txt" >&2
++		ls -l "$stage" >&2
++		cygcheck "$stage/oscam.exe" >&2 || true
++		die "the packed oscam.exe doesn't start on its own (exit code $code)"
++	}
++	rm -f "$stage/started.txt"
++fi
++
++{
++	echo "$name"
++	echo
++	echo "commit:    $(git rev-parse HEAD)"
++	echo "built:     $(date -u '+%Y-%m-%d %H:%M UTC')"
++	if [ "$private" = 1 ]; then
++		echo "card list: private patch applied"
++	else
++		echo "card list: as in the repository"
++	fi
++	if [ "$cygwin" = 1 ]; then
++		echo
++		echo "Cygwin DLLs:"
++		for dll in "$stage"/*.dll; do
++			printf '  %-22s %s\n' "$(basename "$dll")" "$(cygcheck -f "/usr/bin/$(basename "$dll")" 2> /dev/null | head -n 1 || true)"
++		done
++	fi
++	echo
++	cat "$stage/version.txt"
++} > "$stage/BUILD.txt"
++rm -f "$stage/version.txt"
++cat "$stage/BUILD.txt"
++
++archive=upload/$name.7z
++pack_archive "$archive" "$stage"
++rm -rf "$stage"
++set_build_outputs "$archive"
+diff --git a/.github/workflows/linux-cross.yml b/.github/workflows/linux-cross.yml
+new file mode 100644
+index 0000000000000000000000000000000000000000..e3a8b06fc7070f3e650d8539c6543c6719338009
+--- /dev/null
++++ b/.github/workflows/linux-cross.yml
+@@ -0,0 +1,100 @@
++name: Linux (cross)
++
++# Builds oscam for Linux on several architectures (linux-cross.conf) and offers
++# the binaries, named oscam_<architecture>, as one 7z archive. OpenSSL and
++# libusb are inside the binaries, they need nothing but the C library.
++#
++# With the repository secrets CARDLIST_PATCH and PACKAGE_PASSWORD set, the
++# private card list patch is applied before the build and the archive is
++# encrypted with the password, see .github/scripts/common.sh.
++# Without them, e.g. in a fork, a plain build is made.
++#
++# No pull_request trigger on purpose: the secrets are only used for pushes
++# to this repository and for runs started by hand.
++
++on:
++  push:
++    branches: [ master ]
++  workflow_dispatch:
++
++permissions:
++  contents: read
++
++concurrency:
++  group: linux-cross-${{ github.ref }}
++  cancel-in-progress: true
++
++jobs:
++  build:
++    name: Build oscam (mips32el, aarch64, cortexa15hf, x86_64)
++    runs-on: ubuntu-24.04
++    timeout-minutes: 90
++    outputs:
++      file: ${{ steps.build.outputs.file }}
++      tag: ${{ steps.build.outputs.tag }}
++      version: ${{ steps.build.outputs.version }}
++    steps:
++      - uses: actions/checkout@v7
++        with:
++          fetch-depth: 0 # the version string counts the commits
++
++      - name: Install the emulators and 7z
++        run: |
++          sudo apt-get -q update
++          sudo apt-get install -y qemu-user-static p7zip-full
++
++      # The toolchains with OpenSSL and libusb built into them. Fetching and building them
++      # takes most of the time of a first run.
++      - name: Toolchains from the cache
++        uses: actions/cache@v6
++        with:
++          path: ~/oscam-cross
++          key: oscam-cross-${{ hashFiles('.github/scripts/linux-cross.conf') }}
++
++      - name: Build and pack
++        id: build
++        env:
++          CARDLIST_PATCH: ${{ secrets.CARDLIST_PATCH }}
++          PACKAGE_PASSWORD: ${{ secrets.PACKAGE_PASSWORD }}
++        run: bash .github/scripts/linux-cross.sh
++
++      - name: Upload the archive
++        uses: actions/upload-artifact@v7
++        with:
++          path: ${{ steps.build.outputs.archive }}
++          archive: false
++          if-no-files-found: error
++          retention-days: 30
++
++  # Artifacts are deleted after some weeks, so the archive also goes to a release, which stays.
++  # The Windows and the Linux build of a commit share one release. This is a job of its own,
++  # so that the build never runs with a token that can write to the repository.
++  release:
++    name: Add the archive to the release of this build
++    needs: build
++    runs-on: ubuntu-24.04
++    timeout-minutes: 10
++    permissions:
++      contents: write
++    steps:
++      - uses: actions/download-artifact@v8
++        with:
++          name: ${{ needs.build.outputs.file }}
++          path: release
++
++      - name: Create the release or add to it
++        env:
++          GH_TOKEN: ${{ github.token }}
++          GH_REPO: ${{ github.repository }}
++          TAG: ${{ needs.build.outputs.tag }}
++          VERSION: ${{ needs.build.outputs.version }}
++        run: |
++          notes=$(printf '%s\n' \
++            "Built automatically from commit $GITHUB_SHA." \
++            "" \
++            "The archives hold the binaries of the Linux build (mips32el, aarch64, cortexa15hf, x86_64) and of the Windows build (Cygwin, 64 bit, with the DLLs it needs). Each has a BUILD.txt with the details. Builds with the private card list are encrypted.")
++          # whichever of the two jobs comes first creates the release
++          gh release view "$TAG" > /dev/null 2>&1 \
++            || gh release create "$TAG" --target "$GITHUB_SHA" --title "oscam-smod $VERSION" --notes "$notes" \
++            || gh release view "$TAG" > /dev/null
++          gh release upload "$TAG" release/* --clobber
+diff --git a/.github/workflows/main.yml b/.github/workflows/main.yml
+new file mode 100644
+index 0000000000000000000000000000000000000000..0730b1910a93dffff5c356c735edfb2b218ed9f2
+--- /dev/null
++++ b/.github/workflows/main.yml
+@@ -0,0 +1,56 @@
++name: oscam smod
++
++on:
++  push:
++    branches: [ master, oscam-smod-family-cak7 ]
++  pull_request:
++    branches: [ master, oscam-smod-family-cak7 ]
++
++jobs:
++  build:
++    name: Build oscam
++    runs-on: ubuntu-24.04
++    strategy:
++      matrix:
++        gcc: [12, 13, 14]
++    steps:
++      - name: Install prerequisites
++        run: |
++          sudo apt-get -q update
++          sudo apt-get install -y g++-${{ matrix.gcc }} libssl-dev libusb-1.0-0-dev libpcsclite-dev libdvbcsa-dev
++
++      - uses: actions/checkout@v4
++          
++      - name: Build oscam
++        env:
++          CC: "gcc-${{ matrix.gcc }}"
++          CXX: "g++-${{ matrix.gcc }}"
++        run: |
++          echo "compiling oscam"
++          sed -i 's/#if defined(WITH_SOFTCAM) && !defined(__APPLE__) && !defined(__ANDROID__)/#if defined(WITH_SOFTCAM_PATCH)/g' module-emulator-osemu.c
++          ./config.sh -E all
++          make USE_SSL=1
++          echo done!
++
++  patches:
++    name: Patch series
++    runs-on: ubuntu-24.04
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          fetch-depth: 0
++
++      - name: oscam-master with the patches in patches-ahead is this tree
++        run: scripts/patches.sh check
++
++      - name: Install prerequisites
++        run: |
++          sudo apt-get -q update
++          sudo apt-get install -y libssl-dev libusb-1.0-0-dev libpcsclite-dev libdvbcsa-dev
++
++      - name: Build oscam-master with the modern WebIF alone
++        run: |
++          scripts/patches.sh worktree 1 "$RUNNER_TEMP/modern"
++          cd "$RUNNER_TEMP/modern"
++          ./config.sh -E all
++          make USE_SSL=1
+diff --git a/.github/workflows/windows-cygwin.yml b/.github/workflows/windows-cygwin.yml
+new file mode 100644
+index 0000000000000000000000000000000000000000..70d82c91f1a71d526b96fb6725e093fb3a6888bc
+--- /dev/null
++++ b/.github/workflows/windows-cygwin.yml
+@@ -0,0 +1,103 @@
++name: Windows (Cygwin)
++
++# Builds oscam for 64 bit Windows with Cygwin (SSL, libusb, PC/SC) and offers
++# the binary together with the Cygwin DLLs it needs as one 7z archive.
++#
++# With the repository secrets CARDLIST_PATCH and PACKAGE_PASSWORD set, the
++# private card list patch is applied before the build and the archive is
++# encrypted with the password, see .github/scripts/windows-cygwin.sh.
++# Without them, e.g. in a fork, a plain build is made.
++#
++# No pull_request trigger on purpose: the secrets are only used for pushes
++# to this repository and for runs started by hand.
++
++on:
++  push:
++    branches: [ master ]
++  workflow_dispatch:
++
++permissions:
++  contents: read
++
++concurrency:
++  group: windows-cygwin-${{ github.ref }}
++  cancel-in-progress: true
++
++jobs:
++  build:
++    name: Build oscam (x86_64-pc-cygwin)
++    runs-on: windows-latest
++    timeout-minutes: 45
++    outputs:
++      file: ${{ steps.build.outputs.file }}
++      tag: ${{ steps.build.outputs.tag }}
++      version: ${{ steps.build.outputs.version }}
++    steps:
++      - name: Configure git
++        # LF line endings in the checkout. And when the job ends, the checkout action cleans
++        # up with the git it finds first, which then is the one of Cygwin: without this
++        # exception that one refuses the work tree and the run gets a warning.
++        run: |
++          git config --global core.autocrlf input
++          git config --global --add safe.directory '*'
++
++      - uses: actions/checkout@v7
++        with:
++          fetch-depth: 0 # the version string counts the commits
++
++      - name: Install Cygwin
++        uses: cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18 # v7.0.0
++        with:
++          packages: >-
++            gcc-core make patch git gzip
++            libssl-devel libusb1.0-devel zlib-devel
++            w32api-headers w32api-runtime
++            p7zip
++
++      - name: Build and pack
++        id: build
++        env:
++          CARDLIST_PATCH: ${{ secrets.CARDLIST_PATCH }}
++          PACKAGE_PASSWORD: ${{ secrets.PACKAGE_PASSWORD }}
++        run: bash .github/scripts/windows-cygwin.sh
++
++      - name: Upload the archive
++        uses: actions/upload-artifact@v7
++        with:
++          path: ${{ steps.build.outputs.archive }}
++          archive: false
++          if-no-files-found: error
++          retention-days: 30
++
++  # Artifacts are deleted after some weeks, so the archive also goes to a release, which stays.
++  # The Windows and the Linux build of a commit share one release. This is a job of its own,
++  # so that the build never runs with a token that can write to the repository.
++  release:
++    name: Add the archive to the release of this build
++    needs: build
++    runs-on: ubuntu-24.04
++    timeout-minutes: 10
++    permissions:
++      contents: write
++    steps:
++      - uses: actions/download-artifact@v8
++        with:
++          name: ${{ needs.build.outputs.file }}
++          path: release
++
++      - name: Create the release or add to it
++        env:
++          GH_TOKEN: ${{ github.token }}
++          GH_REPO: ${{ github.repository }}
++          TAG: ${{ needs.build.outputs.tag }}
++          VERSION: ${{ needs.build.outputs.version }}
++        run: |
++          notes=$(printf '%s\n' \
++            "Built automatically from commit $GITHUB_SHA." \
++            "" \
++            "The archives hold the binaries of the Linux build (mips32el, aarch64, cortexa15hf, x86_64) and of the Windows build (Cygwin, 64 bit, with the DLLs it needs). Each has a BUILD.txt with the details. Builds with the private card list are encrypted.")
++          # whichever of the two jobs comes first creates the release
++          gh release view "$TAG" > /dev/null 2>&1 \
++            || gh release create "$TAG" --target "$GITHUB_SHA" --title "oscam-smod $VERSION" --notes "$notes" \
++            || gh release view "$TAG" > /dev/null
++          gh release upload "$TAG" release/* --clobber
+diff --git a/.gitignore b/.gitignore
+index 3b0ae39bf1aa4e4aa0789d088bc8edde569a9c21..b0238f25651cb52cccbb90e54905cfcf75e659bc 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -22,3 +22,5 @@ tests.bin.debug
+ # Patch files
+ *.patch
+ *.diff
++# oscam-smod: but not the patch series
++!/patches-ahead/*.patch
+diff --git a/.travis.yml b/.travis.yml
+new file mode 100644
+index 0000000000000000000000000000000000000000..491440d8be145716e6fe5de596dc46209b2b78b8
+--- /dev/null
++++ b/.travis.yml
+@@ -0,0 +1,2 @@
++language: cpp
++script: ./config.sh -E all && make
+diff --git a/LICENSE b/LICENSE
+new file mode 100644
+index 0000000000000000000000000000000000000000..9cecc1d4669ee8af2ca727a5d8cde10cd8b2d7cc
+--- /dev/null
++++ b/LICENSE
+@@ -0,0 +1,674 @@
++                    GNU GENERAL PUBLIC LICENSE
++                       Version 3, 29 June 2007
++
++ Copyright (C) 2007 Free Software Foundation, Inc. <http://fsf.org/>
++ Everyone is permitted to copy and distribute verbatim copies
++ of this license document, but changing it is not allowed.
++
++                            Preamble
++
++  The GNU General Public License is a free, copyleft license for
++software and other kinds of works.
++
++  The licenses for most software and other practical works are designed
++to take away your freedom to share and change the works.  By contrast,
++the GNU General Public License is intended to guarantee your freedom to
++share and change all versions of a program--to make sure it remains free
++software for all its users.  We, the Free Software Foundation, use the
++GNU General Public License for most of our software; it applies also to
++any other work released this way by its authors.  You can apply it to
++your programs, too.
++
++  When we speak of free software, we are referring to freedom, not
++price.  Our General Public Licenses are designed to make sure that you
++have the freedom to distribute copies of free software (and charge for
++them if you wish), that you receive source code or can get it if you
++want it, that you can change the software or use pieces of it in new
++free programs, and that you know you can do these things.
++
++  To protect your rights, we need to prevent others from denying you
++these rights or asking you to surrender the rights.  Therefore, you have
++certain responsibilities if you distribute copies of the software, or if
++you modify it: responsibilities to respect the freedom of others.
++
++  For example, if you distribute copies of such a program, whether
++gratis or for a fee, you must pass on to the recipients the same
++freedoms that you received.  You must make sure that they, too, receive
++or can get the source code.  And you must show them these terms so they
++know their rights.
++
++  Developers that use the GNU GPL protect your rights with two steps:
++(1) assert copyright on the software, and (2) offer you this License
++giving you legal permission to copy, distribute and/or modify it.
++
++  For the developers' and authors' protection, the GPL clearly explains
++that there is no warranty for this free software.  For both users' and
++authors' sake, the GPL requires that modified versions be marked as
++changed, so that their problems will not be attributed erroneously to
++authors of previous versions.
++
++  Some devices are designed to deny users access to install or run
++modified versions of the software inside them, although the manufacturer
++can do so.  This is fundamentally incompatible with the aim of
++protecting users' freedom to change the software.  The systematic
++pattern of such abuse occurs in the area of products for individuals to
++use, which is precisely where it is most unacceptable.  Therefore, we
++have designed this version of the GPL to prohibit the practice for those
++products.  If such problems arise substantially in other domains, we
++stand ready to extend this provision to those domains in future versions
++of the GPL, as needed to protect the freedom of users.
++
++  Finally, every program is threatened constantly by software patents.
++States should not allow patents to restrict development and use of
++software on general-purpose computers, but in those that do, we wish to
++avoid the special danger that patents applied to a free program could
++make it effectively proprietary.  To prevent this, the GPL assures that
++patents cannot be used to render the program non-free.
++
++  The precise terms and conditions for copying, distribution and
++modification follow.
++
++                       TERMS AND CONDITIONS
++
++  0. Definitions.
++
++  "This License" refers to version 3 of the GNU General Public License.
++
++  "Copyright" also means copyright-like laws that apply to other kinds of
++works, such as semiconductor masks.
++
++  "The Program" refers to any copyrightable work licensed under this
++License.  Each licensee is addressed as "you".  "Licensees" and
++"recipients" may be individuals or organizations.
++
++  To "modify" a work means to copy from or adapt all or part of the work
++in a fashion requiring copyright permission, other than the making of an
++exact copy.  The resulting work is called a "modified version" of the
++earlier work or a work "based on" the earlier work.
++
++  A "covered work" means either the unmodified Program or a work based
++on the Program.
++
++  To "propagate" a work means to do anything with it that, without
++permission, would make you directly or secondarily liable for
++infringement under applicable copyright law, except executing it on a
++computer or modifying a private copy.  Propagation includes copying,
++distribution (with or without modification), making available to the
++public, and in some countries other activities as well.
++
++  To "convey" a work means any kind of propagation that enables other
++parties to make or receive copies.  Mere interaction with a user through
++a computer network, with no transfer of a copy, is not conveying.
++
++  An interactive user interface displays "Appropriate Legal Notices"
++to the extent that it includes a convenient and prominently visible
++feature that (1) displays an appropriate copyright notice, and (2)
++tells the user that there is no warranty for the work (except to the
++extent that warranties are provided), that licensees may convey the
++work under this License, and how to view a copy of this License.  If
++the interface presents a list of user commands or options, such as a
++menu, a prominent item in the list meets this criterion.
++
++  1. Source Code.
++
++  The "source code" for a work means the preferred form of the work
++for making modifications to it.  "Object code" means any non-source
++form of a work.
++
++  A "Standard Interface" means an interface that either is an official
++standard defined by a recognized standards body, or, in the case of
++interfaces specified for a particular programming language, one that
++is widely used among developers working in that language.
++
++  The "System Libraries" of an executable work include anything, other
++than the work as a whole, that (a) is included in the normal form of
++packaging a Major Component, but which is not part of that Major
++Component, and (b) serves only to enable use of the work with that
++Major Component, or to implement a Standard Interface for which an
++implementation is available to the public in source code form.  A
++"Major Component", in this context, means a major essential component
++(kernel, window system, and so on) of the specific operating system
++(if any) on which the executable work runs, or a compiler used to
++produce the work, or an object code interpreter used to run it.
++
++  The "Corresponding Source" for a work in object code form means all
++the source code needed to generate, install, and (for an executable
++work) run the object code and to modify the work, including scripts to
++control those activities.  However, it does not include the work's
++System Libraries, or general-purpose tools or generally available free
++programs which are used unmodified in performing those activities but
++which are not part of the work.  For example, Corresponding Source
++includes interface definition files associated with source files for
++the work, and the source code for shared libraries and dynamically
++linked subprograms that the work is specifically designed to require,
++such as by intimate data communication or control flow between those
++subprograms and other parts of the work.
++
++  The Corresponding Source need not include anything that users
++can regenerate automatically from other parts of the Corresponding
++Source.
++
++  The Corresponding Source for a work in source code form is that
++same work.
++
++  2. Basic Permissions.
++
++  All rights granted under this License are granted for the term of
++copyright on the Program, and are irrevocable provided the stated
++conditions are met.  This License explicitly affirms your unlimited
++permission to run the unmodified Program.  The output from running a
++covered work is covered by this License only if the output, given its
++content, constitutes a covered work.  This License acknowledges your
++rights of fair use or other equivalent, as provided by copyright law.
++
++  You may make, run and propagate covered works that you do not
++convey, without conditions so long as your license otherwise remains
++in force.  You may convey covered works to others for the sole purpose
++of having them make modifications exclusively for you, or provide you
++with facilities for running those works, provided that you comply with
++the terms of this License in conveying all material for which you do
++not control copyright.  Those thus making or running the covered works
++for you must do so exclusively on your behalf, under your direction
++and control, on terms that prohibit them from making any copies of
++your copyrighted material outside their relationship with you.
++
++  Conveying under any other circumstances is permitted solely under
++the conditions stated below.  Sublicensing is not allowed; section 10
++makes it unnecessary.
++
++  3. Protecting Users' Legal Rights From Anti-Circumvention Law.
++
++  No covered work shall be deemed part of an effective technological
++measure under any applicable law fulfilling obligations under article
++11 of the WIPO copyright treaty adopted on 20 December 1996, or
++similar laws prohibiting or restricting circumvention of such
++measures.
++
++  When you convey a covered work, you waive any legal power to forbid
++circumvention of technological measures to the extent such circumvention
++is effected by exercising rights under this License with respect to
++the covered work, and you disclaim any intention to limit operation or
++modification of the work as a means of enforcing, against the work's
++users, your or third parties' legal rights to forbid circumvention of
++technological measures.
++
++  4. Conveying Verbatim Copies.
++
++  You may convey verbatim copies of the Program's source code as you
++receive it, in any medium, provided that you conspicuously and
++appropriately publish on each copy an appropriate copyright notice;
++keep intact all notices stating that this License and any
++non-permissive terms added in accord with section 7 apply to the code;
++keep intact all notices of the absence of any warranty; and give all
++recipients a copy of this License along with the Program.
++
++  You may charge any price or no price for each copy that you convey,
++and you may offer support or warranty protection for a fee.
++
++  5. Conveying Modified Source Versions.
++
++  You may convey a work based on the Program, or the modifications to
++produce it from the Program, in the form of source code under the
++terms of section 4, provided that you also meet all of these conditions:
++
++    a) The work must carry prominent notices stating that you modified
++    it, and giving a relevant date.
++
++    b) The work must carry prominent notices stating that it is
++    released under this License and any conditions added under section
++    7.  This requirement modifies the requirement in section 4 to
++    "keep intact all notices".
++
++    c) You must license the entire work, as a whole, under this
++    License to anyone who comes into possession of a copy.  This
++    License will therefore apply, along with any applicable section 7
++    additional terms, to the whole of the work, and all its parts,
++    regardless of how they are packaged.  This License gives no
++    permission to license the work in any other way, but it does not
++    invalidate such permission if you have separately received it.
++
++    d) If the work has interactive user interfaces, each must display
++    Appropriate Legal Notices; however, if the Program has interactive
++    interfaces that do not display Appropriate Legal Notices, your
++    work need not make them do so.
++
++  A compilation of a covered work with other separate and independent
++works, which are not by their nature extensions of the covered work,
++and which are not combined with it such as to form a larger program,
++in or on a volume of a storage or distribution medium, is called an
++"aggregate" if the compilation and its resulting copyright are not
++used to limit the access or legal rights of the compilation's users
++beyond what the individual works permit.  Inclusion of a covered work
++in an aggregate does not cause this License to apply to the other
++parts of the aggregate.
++
++  6. Conveying Non-Source Forms.
++
++  You may convey a covered work in object code form under the terms
++of sections 4 and 5, provided that you also convey the
++machine-readable Corresponding Source under the terms of this License,
++in one of these ways:
++
++    a) Convey the object code in, or embodied in, a physical product
++    (including a physical distribution medium), accompanied by the
++    Corresponding Source fixed on a durable physical medium
++    customarily used for software interchange.
++
++    b) Convey the object code in, or embodied in, a physical product
++    (including a physical distribution medium), accompanied by a
++    written offer, valid for at least three years and valid for as
++    long as you offer spare parts or customer support for that product
++    model, to give anyone who possesses the object code either (1) a
++    copy of the Corresponding Source for all the software in the
++    product that is covered by this License, on a durable physical
++    medium customarily used for software interchange, for a price no
++    more than your reasonable cost of physically performing this
++    conveying of source, or (2) access to copy the
++    Corresponding Source from a network server at no charge.
++
++    c) Convey individual copies of the object code with a copy of the
++    written offer to provide the Corresponding Source.  This
++    alternative is allowed only occasionally and noncommercially, and
++    only if you received the object code with such an offer, in accord
++    with subsection 6b.
++
++    d) Convey the object code by offering access from a designated
++    place (gratis or for a charge), and offer equivalent access to the
++    Corresponding Source in the same way through the same place at no
++    further charge.  You need not require recipients to copy the
++    Corresponding Source along with the object code.  If the place to
++    copy the object code is a network server, the Corresponding Source
++    may be on a different server (operated by you or a third party)
++    that supports equivalent copying facilities, provided you maintain
++    clear directions next to the object code saying where to find the
++    Corresponding Source.  Regardless of what server hosts the
++    Corresponding Source, you remain obligated to ensure that it is
++    available for as long as needed to satisfy these requirements.
++
++    e) Convey the object code using peer-to-peer transmission, provided
++    you inform other peers where the object code and Corresponding
++    Source of the work are being offered to the general public at no
++    charge under subsection 6d.
++
++  A separable portion of the object code, whose source code is excluded
++from the Corresponding Source as a System Library, need not be
++included in conveying the object code work.
++
++  A "User Product" is either (1) a "consumer product", which means any
++tangible personal property which is normally used for personal, family,
++or household purposes, or (2) anything designed or sold for incorporation
++into a dwelling.  In determining whether a product is a consumer product,
++doubtful cases shall be resolved in favor of coverage.  For a particular
++product received by a particular user, "normally used" refers to a
++typical or common use of that class of product, regardless of the status
++of the particular user or of the way in which the particular user
++actually uses, or expects or is expected to use, the product.  A product
++is a consumer product regardless of whether the product has substantial
++commercial, industrial or non-consumer uses, unless such uses represent
++the only significant mode of use of the product.
++
++  "Installation Information" for a User Product means any methods,
++procedures, authorization keys, or other information required to install
++and execute modified versions of a covered work in that User Product from
++a modified version of its Corresponding Source.  The information must
++suffice to ensure that the continued functioning of the modified object
++code is in no case prevented or interfered with solely because
++modification has been made.
++
++  If you convey an object code work under this section in, or with, or
++specifically for use in, a User Product, and the conveying occurs as
++part of a transaction in which the right of possession and use of the
++User Product is transferred to the recipient in perpetuity or for a
++fixed term (regardless of how the transaction is characterized), the
++Corresponding Source conveyed under this section must be accompanied
++by the Installation Information.  But this requirement does not apply
++if neither you nor any third party retains the ability to install
++modified object code on the User Product (for example, the work has
++been installed in ROM).
++
++  The requirement to provide Installation Information does not include a
++requirement to continue to provide support service, warranty, or updates
++for a work that has been modified or installed by the recipient, or for
++the User Product in which it has been modified or installed.  Access to a
++network may be denied when the modification itself materially and
++adversely affects the operation of the network or violates the rules and
++protocols for communication across the network.
++
++  Corresponding Source conveyed, and Installation Information provided,
++in accord with this section must be in a format that is publicly
++documented (and with an implementation available to the public in
++source code form), and must require no special password or key for
++unpacking, reading or copying.
++
++  7. Additional Terms.
++
++  "Additional permissions" are terms that supplement the terms of this
++License by making exceptions from one or more of its conditions.
++Additional permissions that are applicable to the entire Program shall
++be treated as though they were included in this License, to the extent
++that they are valid under applicable law.  If additional permissions
++apply only to part of the Program, that part may be used separately
++under those permissions, but the entire Program remains governed by
++this License without regard to the additional permissions.
++
++  When you convey a copy of a covered work, you may at your option
++remove any additional permissions from that copy, or from any part of
++it.  (Additional permissions may be written to require their own
++removal in certain cases when you modify the work.)  You may place
++additional permissions on material, added by you to a covered work,
++for which you have or can give appropriate copyright permission.
++
++  Notwithstanding any other provision of this License, for material you
++add to a covered work, you may (if authorized by the copyright holders of
++that material) supplement the terms of this License with terms:
++
++    a) Disclaiming warranty or limiting liability differently from the
++    terms of sections 15 and 16 of this License; or
++
++    b) Requiring preservation of specified reasonable legal notices or
++    author attributions in that material or in the Appropriate Legal
++    Notices displayed by works containing it; or
++
++    c) Prohibiting misrepresentation of the origin of that material, or
++    requiring that modified versions of such material be marked in
++    reasonable ways as different from the original version; or
++
++    d) Limiting the use for publicity purposes of names of licensors or
++    authors of the material; or
++
++    e) Declining to grant rights under trademark law for use of some
++    trade names, trademarks, or service marks; or
++
++    f) Requiring indemnification of licensors and authors of that
++    material by anyone who conveys the material (or modified versions of
++    it) with contractual assumptions of liability to the recipient, for
++    any liability that these contractual assumptions directly impose on
++    those licensors and authors.
++
++  All other non-permissive additional terms are considered "further
++restrictions" within the meaning of section 10.  If the Program as you
++received it, or any part of it, contains a notice stating that it is
++governed by this License along with a term that is a further
++restriction, you may remove that term.  If a license document contains
++a further restriction but permits relicensing or conveying under this
++License, you may add to a covered work material governed by the terms
++of that license document, provided that the further restriction does
++not survive such relicensing or conveying.
++
++  If you add terms to a covered work in accord with this section, you
++must place, in the relevant source files, a statement of the
++additional terms that apply to those files, or a notice indicating
++where to find the applicable terms.
++
++  Additional terms, permissive or non-permissive, may be stated in the
++form of a separately written license, or stated as exceptions;
++the above requirements apply either way.
++
++  8. Termination.
++
++  You may not propagate or modify a covered work except as expressly
++provided under this License.  Any attempt otherwise to propagate or
++modify it is void, and will automatically terminate your rights under
++this License (including any patent licenses granted under the third
++paragraph of section 11).
++
++  However, if you cease all violation of this License, then your
++license from a particular copyright holder is reinstated (a)
++provisionally, unless and until the copyright holder explicitly and
++finally terminates your license, and (b) permanently, if the copyright
++holder fails to notify you of the violation by some reasonable means
++prior to 60 days after the cessation.
++
++  Moreover, your license from a particular copyright holder is
++reinstated permanently if the copyright holder notifies you of the
++violation by some reasonable means, this is the first time you have
++received notice of violation of this License (for any work) from that
++copyright holder, and you cure the violation prior to 30 days after
++your receipt of the notice.
++
++  Termination of your rights under this section does not terminate the
++licenses of parties who have received copies or rights from you under
++this License.  If your rights have been terminated and not permanently
++reinstated, you do not qualify to receive new licenses for the same
++material under section 10.
++
++  9. Acceptance Not Required for Having Copies.
++
++  You are not required to accept this License in order to receive or
++run a copy of the Program.  Ancillary propagation of a covered work
++occurring solely as a consequence of using peer-to-peer transmission
++to receive a copy likewise does not require acceptance.  However,
++nothing other than this License grants you permission to propagate or
++modify any covered work.  These actions infringe copyright if you do
++not accept this License.  Therefore, by modifying or propagating a
++covered work, you indicate your acceptance of this License to do so.
++
++  10. Automatic Licensing of Downstream Recipients.
++
++  Each time you convey a covered work, the recipient automatically
++receives a license from the original licensors, to run, modify and
++propagate that work, subject to this License.  You are not responsible
++for enforcing compliance by third parties with this License.
++
++  An "entity transaction" is a transaction transferring control of an
++organization, or substantially all assets of one, or subdividing an
++organization, or merging organizations.  If propagation of a covered
++work results from an entity transaction, each party to that
++transaction who receives a copy of the work also receives whatever
++licenses to the work the party's predecessor in interest had or could
++give under the previous paragraph, plus a right to possession of the
++Corresponding Source of the work from the predecessor in interest, if
++the predecessor has it or can get it with reasonable efforts.
++
++  You may not impose any further restrictions on the exercise of the
++rights granted or affirmed under this License.  For example, you may
++not impose a license fee, royalty, or other charge for exercise of
++rights granted under this License, and you may not initiate litigation
++(including a cross-claim or counterclaim in a lawsuit) alleging that
++any patent claim is infringed by making, using, selling, offering for
++sale, or importing the Program or any portion of it.
++
++  11. Patents.
++
++  A "contributor" is a copyright holder who authorizes use under this
++License of the Program or a work on which the Program is based.  The
++work thus licensed is called the contributor's "contributor version".
++
++  A contributor's "essential patent claims" are all patent claims
++owned or controlled by the contributor, whether already acquired or
++hereafter acquired, that would be infringed by some manner, permitted
++by this License, of making, using, or selling its contributor version,
++but do not include claims that would be infringed only as a
++consequence of further modification of the contributor version.  For
++purposes of this definition, "control" includes the right to grant
++patent sublicenses in a manner consistent with the requirements of
++this License.
++
++  Each contributor grants you a non-exclusive, worldwide, royalty-free
++patent license under the contributor's essential patent claims, to
++make, use, sell, offer for sale, import and otherwise run, modify and
++propagate the contents of its contributor version.
++
++  In the following three paragraphs, a "patent license" is any express
++agreement or commitment, however denominated, not to enforce a patent
++(such as an express permission to practice a patent or covenant not to
++sue for patent infringement).  To "grant" such a patent license to a
++party means to make such an agreement or commitment not to enforce a
++patent against the party.
++
++  If you convey a covered work, knowingly relying on a patent license,
++and the Corresponding Source of the work is not available for anyone
++to copy, free of charge and under the terms of this License, through a
++publicly available network server or other readily accessible means,
++then you must either (1) cause the Corresponding Source to be so
++available, or (2) arrange to deprive yourself of the benefit of the
++patent license for this particular work, or (3) arrange, in a manner
++consistent with the requirements of this License, to extend the patent
++license to downstream recipients.  "Knowingly relying" means you have
++actual knowledge that, but for the patent license, your conveying the
++covered work in a country, or your recipient's use of the covered work
++in a country, would infringe one or more identifiable patents in that
++country that you have reason to believe are valid.
++
++  If, pursuant to or in connection with a single transaction or
++arrangement, you convey, or propagate by procuring conveyance of, a
++covered work, and grant a patent license to some of the parties
++receiving the covered work authorizing them to use, propagate, modify
++or convey a specific copy of the covered work, then the patent license
++you grant is automatically extended to all recipients of the covered
++work and works based on it.
++
++  A patent license is "discriminatory" if it does not include within
++the scope of its coverage, prohibits the exercise of, or is
++conditioned on the non-exercise of one or more of the rights that are
++specifically granted under this License.  You may not convey a covered
++work if you are a party to an arrangement with a third party that is
++in the business of distributing software, under which you make payment
++to the third party based on the extent of your activity of conveying
++the work, and under which the third party grants, to any of the
++parties who would receive the covered work from you, a discriminatory
++patent license (a) in connection with copies of the covered work
++conveyed by you (or copies made from those copies), or (b) primarily
++for and in connection with specific products or compilations that
++contain the covered work, unless you entered into that arrangement,
++or that patent license was granted, prior to 28 March 2007.
++
++  Nothing in this License shall be construed as excluding or limiting
++any implied license or other defenses to infringement that may
++otherwise be available to you under applicable patent law.
++
++  12. No Surrender of Others' Freedom.
++
++  If conditions are imposed on you (whether by court order, agreement or
++otherwise) that contradict the conditions of this License, they do not
++excuse you from the conditions of this License.  If you cannot convey a
++covered work so as to satisfy simultaneously your obligations under this
++License and any other pertinent obligations, then as a consequence you may
++not convey it at all.  For example, if you agree to terms that obligate you
++to collect a royalty for further conveying from those to whom you convey
++the Program, the only way you could satisfy both those terms and this
++License would be to refrain entirely from conveying the Program.
++
++  13. Use with the GNU Affero General Public License.
++
++  Notwithstanding any other provision of this License, you have
++permission to link or combine any covered work with a work licensed
++under version 3 of the GNU Affero General Public License into a single
++combined work, and to convey the resulting work.  The terms of this
++License will continue to apply to the part which is the covered work,
++but the special requirements of the GNU Affero General Public License,
++section 13, concerning interaction through a network will apply to the
++combination as such.
++
++  14. Revised Versions of this License.
++
++  The Free Software Foundation may publish revised and/or new versions of
++the GNU General Public License from time to time.  Such new versions will
++be similar in spirit to the present version, but may differ in detail to
++address new problems or concerns.
++
++  Each version is given a distinguishing version number.  If the
++Program specifies that a certain numbered version of the GNU General
++Public License "or any later version" applies to it, you have the
++option of following the terms and conditions either of that numbered
++version or of any later version published by the Free Software
++Foundation.  If the Program does not specify a version number of the
++GNU General Public License, you may choose any version ever published
++by the Free Software Foundation.
++
++  If the Program specifies that a proxy can decide which future
++versions of the GNU General Public License can be used, that proxy's
++public statement of acceptance of a version permanently authorizes you
++to choose that version for the Program.
++
++  Later license versions may give you additional or different
++permissions.  However, no additional obligations are imposed on any
++author or copyright holder as a result of your choosing to follow a
++later version.
++
++  15. Disclaimer of Warranty.
++
++  THERE IS NO WARRANTY FOR THE PROGRAM, TO THE EXTENT PERMITTED BY
++APPLICABLE LAW.  EXCEPT WHEN OTHERWISE STATED IN WRITING THE COPYRIGHT
++HOLDERS AND/OR OTHER PARTIES PROVIDE THE PROGRAM "AS IS" WITHOUT WARRANTY
++OF ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING, BUT NOT LIMITED TO,
++THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++PURPOSE.  THE ENTIRE RISK AS TO THE QUALITY AND PERFORMANCE OF THE PROGRAM
++IS WITH YOU.  SHOULD THE PROGRAM PROVE DEFECTIVE, YOU ASSUME THE COST OF
++ALL NECESSARY SERVICING, REPAIR OR CORRECTION.
++
++  16. Limitation of Liability.
++
++  IN NO EVENT UNLESS REQUIRED BY APPLICABLE LAW OR AGREED TO IN WRITING
++WILL ANY COPYRIGHT HOLDER, OR ANY OTHER PARTY WHO MODIFIES AND/OR CONVEYS
++THE PROGRAM AS PERMITTED ABOVE, BE LIABLE TO YOU FOR DAMAGES, INCLUDING ANY
++GENERAL, SPECIAL, INCIDENTAL OR CONSEQUENTIAL DAMAGES ARISING OUT OF THE
++USE OR INABILITY TO USE THE PROGRAM (INCLUDING BUT NOT LIMITED TO LOSS OF
++DATA OR DATA BEING RENDERED INACCURATE OR LOSSES SUSTAINED BY YOU OR THIRD
++PARTIES OR A FAILURE OF THE PROGRAM TO OPERATE WITH ANY OTHER PROGRAMS),
++EVEN IF SUCH HOLDER OR OTHER PARTY HAS BEEN ADVISED OF THE POSSIBILITY OF
++SUCH DAMAGES.
++
++  17. Interpretation of Sections 15 and 16.
++
++  If the disclaimer of warranty and limitation of liability provided
++above cannot be given local legal effect according to their terms,
++reviewing courts shall apply local law that most closely approximates
++an absolute waiver of all civil liability in connection with the
++Program, unless a warranty or assumption of liability accompanies a
++copy of the Program in return for a fee.
++
++                     END OF TERMS AND CONDITIONS
++
++            How to Apply These Terms to Your New Programs
++
++  If you develop a new program, and you want it to be of the greatest
++possible use to the public, the best way to achieve this is to make it
++free software which everyone can redistribute and change under these terms.
++
++  To do so, attach the following notices to the program.  It is safest
++to attach them to the start of each source file to most effectively
++state the exclusion of warranty; and each file should have at least
++the "copyright" line and a pointer to where the full notice is found.
++
++    {one line to give the program's name and a brief idea of what it does.}
++    Copyright (C) {year}  {name of author}
++
++    This program is free software: you can redistribute it and/or modify
++    it under the terms of the GNU General Public License as published by
++    the Free Software Foundation, either version 3 of the License, or
++    (at your option) any later version.
++
++    This program is distributed in the hope that it will be useful,
++    but WITHOUT ANY WARRANTY; without even the implied warranty of
++    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++    GNU General Public License for more details.
++
++    You should have received a copy of the GNU General Public License
++    along with this program.  If not, see <http://www.gnu.org/licenses/>.
++
++Also add information on how to contact you by electronic and paper mail.
++
++  If the program does terminal interaction, make it output a short
++notice like this when it starts in an interactive mode:
++
++    {project}  Copyright (C) {year}  {fullname}
++    This program comes with ABSOLUTELY NO WARRANTY; for details type `show w'.
++    This is free software, and you are welcome to redistribute it
++    under certain conditions; type `show c' for details.
++
++The hypothetical commands `show w' and `show c' should show the appropriate
++parts of the General Public License.  Of course, your program's commands
++might be different; for a GUI interface, you would use an "about box".
++
++  You should also get your employer (if you work as a programmer) or school,
++if any, to sign a "copyright disclaimer" for the program, if necessary.
++For more information on this, and how to apply and follow the GNU GPL, see
++<http://www.gnu.org/licenses/>.
++
++  The GNU General Public License does not permit incorporating your program
++into proprietary programs.  If your program is a subroutine library, you
++may consider it more useful to permit linking proprietary applications with
++the library.  If this is what you want to do, use the GNU Lesser General
++Public License instead of this License.  But first, please read
++<http://www.gnu.org/philosophy/why-not-lgpl.html>.
+diff --git a/README.md b/README.md
+index dc13a2555e3627c4b2a5755f81cedde6b4ae396b..8099c96ff1d0a5ee8b36a3a49cc6e0cd46513338 100644
+--- a/README.md
++++ b/README.md
+@@ -1,79 +1,57 @@
+-# OSCam: Open Source Conditional Access Module
+-
+-[![GitLab Last Commit](https://img.shields.io/gitlab/last-commit/11?gitlab_url=https%3A%2F%2Fgit.streamboard.info&style=for-the-badge)](https://git.streamboard.info/common/oscam/-/commits/master)
+-[![GitLab Tag](https://img.shields.io/gitlab/v/tag/11?gitlab_url=https%3A%2F%2Fgit.streamboard.info&style=for-the-badge)](https://git.streamboard.info/common/oscam/-/tags)
+-[![GitLab License](https://img.shields.io/gitlab/license/11?gitlab_url=https%3A%2F%2Fgit.streamboard.info&style=for-the-badge)](https://git.streamboard.info/common/oscam/-/blob/master/COPYING)
+-
+-## Quick links
+-
+-- [Releases](https://git.streamboard.info/common/oscam/-/commits/master)
+-- [GitLab repository](https://git.streamboard.info/common/oscam)
+-- [Wiki](https://git.streamboard.info/common/oscam/-/wikis/home)
+-- [Issue tracker](https://git.streamboard.info/common/oscam/-/issues)
+-- [Support forum](https://board.streamboard.tv/forum/)
+-
+-## Releases
+-
+-For the latest changes and release history, see the
+-[OSCam commits](https://git.streamboard.info/common/oscam/-/commits/master) page.
+-
+-## GitLab repository
+-
+-Project page: [git.streamboard.info/common/oscam](https://git.streamboard.info/common/oscam)
+-
+-## Building & Dependencies
+-
+-For detailed information about building OSCam, cross-compilation for
+-different CPUs, required and optional dependencies, SSL support, hardware
+-modules, and platform-specific or distribution-specific notes, please
+-refer to the OSCam wiki:
+-
+-- [Wiki Home](https://git.streamboard.info/common/oscam/-/wikis/home)
+-
+-## License
+-
+-OSCam: Open Source CAM
+-
+-Copyright (C) 2009-2026 OSCam developers
+-
+-OSCam is based on the Streamboard mp-cardserver 0.9d by dukat and has been
+-extended and worked on by many more since then.
+-
+-This program is free software: you can redistribute it and/or modify it under
+-the terms of the GNU General Public License as published by the Free Software
+-Foundation, either version 3 of the License, or (at your option) any later
+-version.
+-
+-This program is distributed in the hope that it will be useful, but WITHOUT
+-ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+-FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+-details.
+-
+-You should have received a copy of the GNU General Public License along with
+-this program. If not, see <https://www.gnu.org/licenses/>.
+-
+-For the full text of the license, please see the
+-[COPYING](https://git.streamboard.info/common/oscam/-/blob/master/COPYING)
+-file in the OSCam repository.
+-
+-## Contributing
+-
+-Contributions are welcome. If you want to help improve OSCam:
+-
+-- Browse the existing [issues](https://git.streamboard.info/common/oscam/-/issues)
+-  and open a new issue if you find a bug or have a feature request.
+-- Fork the [GitLab repository](https://git.streamboard.info/common/oscam),
+-  create a topic branch, and submit a merge request.
+-- Check the [OSCam wiki](https://git.streamboard.info/common/oscam/-/wikis/home)
+-  for additional project information and guidelines.
+-
+-## Help and Support
+-
+-- Man pages and text documentation are available in the
+-  `Distribution/doc` directory of the source tree.
+-- For bug reports and feature requests, please use the
+-  [GitLab issue tracker](https://git.streamboard.info/common/oscam/-/issues).
+-- For community help and general discussion (mainly German and English),
+-  visit the [support forum](https://board.streamboard.tv/forum/).
+-- For configuration guides and examples, FAQs, and detailed documentation, see the
+-  [OSCam wiki](https://git.streamboard.info/common/oscam/-/wikis/home).
++oscam-smod
++==========
++
++This variant of oscam combines the benefits of
++- the original oscam-master, formerly oscam-trunk (https://git.streamboard.info/common/oscam)
++- Gorgone's modern interface
++and
++- oscam-emu (https://github.com/oscam-mirror/oscam-emu)
++- auto-configuration for many cards incl. HD+, Sky DE, TivuSat, ...  (WITH_CARDLIST)
++
++Branches
++--------
++- `master` (default): Nagra CAK7 (Merlin) code exactly as in oscam-master. This is the recommended branch.
++- `oscam-smod-family-cak7`: like `master`, but with the Nagra CAK7 (Merlin) core frozen at the family forum patch as of December 2022 (`patches-ahead/0018-family-cak7.patch` in that branch). Kept in sync with oscam-master in the same way, see below.
++- `r11720-emu798`: old state of `master` (oscam r11720, emu 798), no longer updated
++
++The family CAK7 branch
++----------------------
++oscam-smod used the CAK7 patch from the family forum before oscam-master supported CAK7 at all, and
++kept it because it ran more reliably than the implementation oscam-master had at that time. In March
++2024 oscam-master replaced its own implementation with a later version of the same code (oscam commit
++99e398718 "added cak7 patch") and has developed it further since. `master` contains that code.
++
++`oscam-smod-family-cak7` keeps `reader-nagracak7.c` and `reader-nagra-common.c` as they were in
++oscam-smod at the end of 2022. Apart from a few lines of glue, everything else follows oscam-master
++exactly as in `master`. The frozen core does not receive the CAK7 fixes and features oscam-master has
++added since, for example
++
++- fixes oscam-master made for individual cards (for example HD05, Tivusat and Vodafone D08)
++- EMM filters on Seca/Nagra cards and the automatic entitlement refresh
++- the reader options `headermode` and `cwekey8` to `cwekey16`, which are accepted but have no effect here
++- selection of the CWPK by the index the card reports (this branch always uses `cwekey0`)
++
++The reader option `autype` only exists in this branch.
++
++`master` is the recommended branch. `oscam-smod-family-cak7` is kept in sync with oscam-master for the
++time being. If a CAK7 card works with it but not with `master`, please open an issue.
++
++Updating from oscam-master
++--------------------------
++oscam-smod follows oscam-master via the oscam-emu mirror, which carries the emulator on top of it:
++
++    scripts/git-up.sh
++
++Patches
++-------
++`patches-ahead/` holds oscam-smod as a series of patches for oscam-master: oscam-master with all of
++them is this tree, and oscam-master with the first one alone is OSCam with the modern WebIF. See
++[patches-ahead/README.md](patches-ahead/README.md).
++
++Wiki
++----
++https://git.streamboard.info/common/oscam/-/wikis/home
++
++License
++-------
++Licensed under the GNU General Public License. See [COPYING](COPYING) for details.
+diff --git a/files/SoftCam.Key b/files/SoftCam.Key
+new file mode 100644
+index 0000000000000000000000000000000000000000..d1e44edeaf9eab8f013636d826779cf83fc49a0c
+--- /dev/null
++++ b/files/SoftCam.Key
+@@ -0,0 +1 @@
++# SoftCam keys
+diff --git a/files/oscam.constcw b/files/oscam.constcw
+new file mode 100644
+index 0000000000000000000000000000000000000000..d0e22aaec48cdd3d778ddb3467bfa8fcdf4e7bc2
+--- /dev/null
++++ b/files/oscam.constcw
+@@ -0,0 +1,366 @@
++# Created Time: 20/Aug/2015 20:27
++# This constant.cw key file for CCcam
++# Php&Sql writen & web Designed by @www.swtools.biz www.stbsw.com 
++#TV8
++2600:000000:0001:0020:1FFF::10 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00
++#NTV
++2600:000000:0001:0020:1FFF::A0 21 23 00 35 46 14 00 A0 21 23 00 35 46 14 00
++#Mega
++2600:000000:0004:0401:1FFF::12 31 23 66 12 31 23 66 12 31 23 66 12 31 23 66
++#1PLUS1
++2600:000000:0003:0300:1FFF::65 43 21 00 12 34 56 00 65 43 21 00 12 34 56 00
++#ENTV
++2600:000000:0004:0103:1FFF::11 00 00 11 00 00 00 00 11 00 00 11 00 00 00 00
++#National Geographic HD (30°W)
++2600:000000:02BD:02BD:1FFF::38 38 38 A8 38 38 38 A8 38 38 38 A8 38 38 38 A8
++#TET
++2600:000000:17DE:0000:1FFF::19 09 06 28 11 76 60 E7 19 09 06 28 11 76 60 E7
++#MBC International
++2600:000000:001B:00E3:1FFF::AD CE 14 8F 08 15 BC D9 AD CE 14 8F 08 15 BC D9
++#Earth TV
++2600:000000:0001:1062:1FFF::F2 D4 CE 94 1B 67 B1 33 F2 D4 CE 94 1B 67 B1 33
++#Rustavi 2
++2600:000000:0067:0020:1FFF::DB A5 45 00 FD E3 62 00 DB A5 45 00 FD E3 62 00
++#HOME+7R
++2600:1FFF:012C:012C:1FFF::12 34 56 FF 78 9A BC FF 12 34 56 FF 78 9A BC FF
++#LIDER TV 
++2600:000000:1C36:0042:1FFF::A3 31 30 04 61 67 82 4A A3 31 30 04 61 67 82 4A
++#ATV
++2600:000000:0005:0020:1FFF::10 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00
++#IRIB TV 3
++2600:000000:0003:012F:1FFF::11 11 11 33 11 11 11 33 11 11 11 33 11 11 11 33
++#NTV - STS (+7h)
++2600:000000:0001:0020:1FFF::C1 23 45 00 67 89 AB 00 C1 23 45 00 67 89 AB 00
++#NTV Spor
++2600:000000:2a32:0020:1FFF::A0 21 23 00 35 46 14 00 A0 21 23 00 35 46 14 00
++#ART Prime Sports (49°.0 E)
++2600:000000:0001:0020:1FFF::01 A1 CE 70 26 20 13 59 01 A1 CE 70 26 20 13 59
++#Rouge FM
++2600:00005B:2979:005B:1FFF::01 02 03 00 04 05 06 00 01 02 03 00 04 05 06 00
++#Ictimai TV Azerbaycan
++2600:00000:0003:0020:1FFF::12 12 12 12 12 12 12 12 12 12 12 12 12 12 12 12
++#1+1 International
++2600:000000:17ED:17ED:1FFF::1A 2B 3C 81 4D 5E 6F 1A 1A 2B 3C 81 4D 5E 6F 1A
++#TRT6
++2600:000000:006F:00DC:1FFF::01 03 A1 A5 02 B0 78 2A 01 03 A1 A5 02 B0 78 2A
++#USUK TV
++2600:000000:0064:0101:1FFF::10 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00
++#TRT SPOR-TRT3
++2600:000000:000C:022C:1FFF::10 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00
++#TRT 1
++2600:000000:0001:0100:1FFE::10 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00
++#LIDER TV AZERBAIJAN
++2600:000000:0001:0021:1FFF::A3 31 30 04 61 67 82 4A A3 31 30 04 61 67 82 4A
++#TNT
++2600:000000:0023:011D:1FFF::BA CD 19 A0 03 20 09 2C BA CD 19 A0 03 20 09 2C
++#INTER+
++2600:000000:1B4E:1B4F:1FFF::12 34 AC 00 12 34 AC 00 12 34 AC 00 12 34 AC 00
++#Idman Azerbaijan (46°E)
++2600:000000:000B:0401:17CA::34 53 45 00 34 53 45 00 34 53 45 00 34 53 45 00
++#MBC International (7°W)
++2600:000000:001B:16BC:1FFF::12 12 12 36 12 12 12 36 12 12 12 36 12 12 12 36
++#Fantasy channel
++2600:000000:0391:0071:1FFF::1A F3 6B 78 7E 4C 23 ED 1A F3 6B 78 7E 4C 23 ED
++#ENTV
++2600:000000:025C:0064:1FFF::11 00 00 11 00 00 00 00 11 00 00 11 00 00 00 00
++#ODIE
++2600:000000:0421:0165:1FFF::11 11 11 33 22 22 22 66 11 11 11 33 22 22 22 66
++#RTR Planeta (4.0°W)
++2600:000000:0012:0C00:1FFF::1A 2B 3C 81 C3 B2 A1 16 1A 2B 3C 81 C3 B2 A1 16
++#BTV National
++2600:000000:000B:00D2:1FFF::D2 34 5A 60 BC 67 8F B2 D2 34 5A 60 BC 67 8F B2
++#MNC TV (113°E)
++2600:000000:0001:0020:1FFF::AB CD EF 67 65 43 21 C9 AB CD EF 67 65 43 21 C9
++#Eri Tv 2 (30.5°E)
++2600:000000:0064:0065:1FFF::AB C1 17 83 13 36 45 8E AB C1 17 83 13 36 45 8E
++#MBC PERSIA CA
++2600:000000:100E:00D2:1FFF::12 AB 34 F1 CD 56 EF 12 12 AB 34 F1 CD 56 EF 12
++#Al Aoula 
++2600:000000:0003:0025:1FFF::CA 50 B7 D1 31 D6 58 5F CA 50 B7 D1 31 D6 58 5F
++#MBC Persia CA (7°W)
++2600:000000:100E:08D2:1FFF::12 AB 34 F1 CD 56 EF 12 12 AB 34 F1 CD 56 EF 12
++#TVI Internacional (30.0°W)
++2600:000000:01F4:0064:1FFF::12 48 16 70 32 64 12 A8 12 48 16 70 32 64 12 A8
++#Test Al Arabiya
++2600:000000:0Af1:006E:0FAB::11 12 22 45 33 34 44 AB 11 12 22 45 33 34 44 AB
++#Star TV  Turkey
++2600:000000:0007:002E:1FFF::10 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00
++#Pershiy Avtomobilniy (4.8°E)
++2600:000000:1978:1978:0000::1A 1A 1A 00 1A 1A 1A 00 1A 1A 1A 00 1A 1A 1A 00
++#Intercom 3 Radio (42°E)
++2600:000000:0005:0024:1FFF::00 21 23 44 13 61 18 8C 00 21 23 44 13 61 18 8C
++#Intercom Radio (42°E)
++2600:000000:0006:0025:1FFF::00 21 23 44 13 61 18 8C 00 21 23 44 13 61 18 8C
++#DD Saptagiri
++2600:000000:0028:0021:1fff::AB CD EF 00 FE DC BA 00 AB CD EF 00 FE DC BA 00
++#TV Centr International (31.5°E)
++2600:000000:1B5E:1B5E:1FFF::FF FF FF FD 01 01 01 03 FF FF FF FD 01 01 01 03
++#Medeniyyet TV (42°E / 46°E)
++2600:000000:0007:0202:13E2::12 34 56 9C 65 43 21 C9 12 34 56 9C 65 43 21 C9
++#Ahaber HD
++2600:000000:0016:0848:1FFF::10 00 00 10 00 00 00 00 10 00 00 10 00 00 00 00
++#Ahaber
++2600:000000:0002:00D2:1FFF::10 00 00 10 00 00 00 00 10 00 00 10 00 00 00 00
++#Majd Feed
++2600:000000:4E86:0119:1FFF::91 7C A5 B2 6B 78 D2 B5 91 7C A5 B2 6B 78 D2 B5
++#Ukraina SD
++2600:000000:19D2:19D2:1FFF::11 11 11 33 11 11 11 33 11 11 11 33 11 11 11 33
++#2+2  (only Football)
++2600:000000:17E8:17E8:1FFF::09 02 19 24 63 23 06 8C 09 02 19 24 63 23 06 8C
++#AL Libyah
++2600:000000:002A:0020:1FFF::AB CD AB 23 CD AB CD 45 AB CD AB 23 CD AB CD 45
++#Jamahirya (Libya)
++2600:000000:0001:0032:1FFF::A2 B3 C4 19 D5 E6 F7 B2 A2 B3 C4 19 D5 E6 F7 B2
++#JSC sports +7
++0603:000000:0323:014A:0085::0E 31 5F 9E AC 14 8B 4B 0E 31 5F 9E AC 14 8B 4B
++#Mekha TV
++2600:000000:0008:080A:1FFF::01 02 03 06 30 20 10 60 01 02 03 06 30 20 10 60
++#Mekha TV
++2600:000000:002B:0413:1FFF::A1 B1 C1 13 D1 E1 F1 A3 A1 B1 C1 13 D1 E1 F1 A3
++#DHA Feed
++2600:000000:0029:0122:1FFF::B0 53 24 27 05 80 83 08 B0 53 24 27 05 80 83 08
++#GTRK (49°E)
++2600:000000:0001:0020:1FFF::03 27 02 2C 10 62 51 C3 03 27 02 2C 10 62 51 C3
++#GTRK - Tyumen Yugoria
++2600:000000:0514:0514:1FFF::03 27 02 2C 10 62 51 C3 03 27 02 2C 10 62 51 C3
++#Orbit Line Feed (53°E)
++2600:000000:178E:0100:1FFF::52 19 3A A5 C6 7D B4 F7 52 19 3A A5 C6 7D B4 F7
++#OrbitLine 2 (53°E)
++2600:000000:178F:0105:1FFF::77 CA 32 73 96 EF 14 99 77 CA 32 73 96 EF 14 99
++#OrbitLine 3 (53°E)
++2600:000000:1790:0102:1FFF::77 CA 32 73 96 EF 14 99 77 CA 32 73 96 EF 14 99
++#Italy Service (9°0E)
++2600:000000:0003:003B:1FFF::2C 3A 14 7A AC 51 61 5E 2C 3A 14 7A AC 51 61 5E
++#Novgorod TV (11.0°W)
++2600:000000:0001:0020:1FFF::A0 B1 C2 13 D3 E4 53 0A A0 B1 C2 13 D3 E4 53 0A
++#S2K -TV 2000 (9°E) 
++2600:000000:0013:0020:1FFF::20 00 AB CB CD 20 00 ED 20 00 AB CB CD 20 00 ED
++#Global TV  PALAPA 
++2600:000000:0001:0134:1FFF::F0 46 EC 22 8A 2D 1B D2 F0 46 EC 22 8A 2D 1B D2
++#TV1 Bosnia (4°W)
++2600:000000:0008:0020:1FFF::22 22 22 66 22 22 22 66 22 22 22 66 22 22 22 66
++#Hockey (4°W)
++2600:000000:000B:0B00:1FFF::11 22 33 66 33 22 11 66 11 22 33 66 33 22 11 66
++#SRTV Feed
++2600:000000:00C8:1450:1FFF::38 0C 06 4A 15 44 57 B0 38 0C 06 4A 15 44 57 B0
++#Digea Greece - Alpha (3°E)
++2600:000000:0064:0029:1FFF::DD 5A AC E3 B6 67 70 8D DD 5A AC E3 B6 67 70 8D
++#Digea Greece - Ant1 (3°E)
++2600:000000:012C:002B:1FFF::11 11 11 33 11 11 11 33 11 11 11 33 11 11 11 33
++#Digea Greece - m.tv (3°E)
++2600:000000:0190:002C:1FFF::11 11 11 33 11 11 11 33 11 11 11 33 11 11 11 33
++#Odie (39°E)
++2600:000000:0004:0113:1FFF::11 11 11 33 22 22 22 66 11 11 11 33 22 22 22 66
++#BBC One England
++2600:000000:1044:0064:1FFF::D5 81 F9 4F 24 11 2D 62 D5 81 F9 4F 24 11 2D 62
++#BBC One Scotland
++2600:000000:107C:1004:1FFF::D5 81 F9 4F 24 11 2D 62 D5 81 F9 4F 24 11 2D 62
++#BBC One Northern Ireland
++2600:000000:107D:13EC:1FFF::D5 81 F9 4F 24 11 2D 62 D5 81 F9 4F 24 11 2D 62
++#BBC One Wales
++2600:000000:107E:0C1C:1FFF::D5 81 F9 4F 24 11 2D 62 D5 81 F9 4F 24 11 2D 62
++#BBC Two England
++2600:000000:10BF:00C8:1FFF::D5 81 F9 4F 24 11 2D 62 D5 81 F9 4F 24 11 2D 62
++#BBC Three
++2600:000000:10C0:012C:1FFF::D5 81 F9 4F 24 11 2D 62 D5 81 F9 4F 24 11 2D 62
++#BBC News
++2600:000000:1100:01F4:1FFF::D5 81 F9 4F 24 11 2D 62 D5 81 F9 4F 24 11 2D 62
++#BBC Four
++2600:000000:11C0:0190:1FFF::D5 81 F9 4F 24 11 2D 62 D5 81 F9 4F 24 11 2D 62
++#BBC - CBBC
++2600:000000:1200:02BC:1FFF::D5 81 F9 4F 24 11 2D 62 D5 81 F9 4F 24 11 2D 62
++#BBC - CBeebies
++2600:000000:1240:0320:1FFF::D5 81 F9 4F 24 11 2D 62 D5 81 F9 4F 24 11 2D 62
++#BBC Parliament
++2600:000000:1280:0258:1FFF::D5 81 F9 4F 24 11 2D 62 D5 81 F9 4F 24 11 2D 62
++#BBC TWO HD
++2600:000000:4440:17D4:1FFF::D5 81 F9 4F 24 11 2D 62 D5 81 F9 4F 24 11 2D 62
++#BBC One HD
++2600:000000:4484:19C8:1FFF::D5 81 F9 4F 24 11 2D 62 D5 81 F9 4F 24 11 2D 62
++#Az TV 1 (46°E)
++2600:000000:0001:0020:1BB2::12 34 56 00 65 43 21 00 12 34 56 00 65 43 21 00
++#Pershiy Nacionalniy 
++2600:000000:0005:0500:1FFF::10 06 10 26 11 07 11 29 10 06 10 26 11 07 11 29
++#Albania Screen RTV
++2600:000000:0001:0020:1FFF::00 12 AB BD 45 98 CD AA 00 12 AB BD 45 98 CD AA
++#RX OB Sports Channels - MUTV
++2600:000000:032A:006E:1FFF::11 22 33 66 44 55 66 FF 11 22 33 66 44 55 66 FF
++#RX OB Sports Channels - Sport Plus
++2600:000000:0328:006C:1FFF::11 22 33 66 44 55 66 FF 11 22 33 66 44 55 66 FF
++#RX OB Sports Channels - Football Plus
++2600:000000:0327:006B:1FFF::11 22 33 66 44 55 66 FF 11 22 33 66 44 55 66 FF
++#RX OB Sports Channels - GMM
++2600:000000:0326:006A:1FFF::11 22 33 66 44 55 66 FF 11 22 33 66 44 55 66 FF
++#RX OB Sports Channels - GMM Sport One
++2600:000000:032C:0070:1FFF::11 22 33 66 44 55 66 FF 11 22 33 66 44 55 66 FF
++#RX OB Sports Channels - Eurosport Asia 
++2600:000000:0332:0076:1FFF::11 22 33 66 44 55 66 FF 11 22 33 66 44 55 66 FF
++#LIG TV
++2600:000000:1907:0026:1FFF::55 55 55 FF 55 55 55 FF 55 55 55 FF 55 55 55 FF
++#ORTC
++2600:000000:0001:0030:1FFF::02 04 75 7B 68 40 75 1D 02 04 75 7B 68 40 75 1D
++#Digea Greece  - Mega TV 
++2600:000000:01F4:060E:1FFF::11 11 11 33 11 11 11 33 11 11 11 33 11 11 11 33
++#Digea Greece - Skai 
++2600:000000:0258:0672:1FFF::11 11 11 33 11 11 11 33 11 11 11 33 11 11 11 33
++#Digea Greece - Star 
++2600:000000:02BC:06D6:1FFF::11 11 11 33 11 11 11 33 11 11 11 33 11 11 11 33
++#Digea Greece  - 902 Tileorasi
++2600:000000:0320:073A:1FFF::DD 5A AC E3 B6 67 70 8D DD 5A AC E3 B6 67 70 8D
++#RX OB Sports Channels - Asian Food Channel 
++2600:000000:0321:0065:1FFF::12 34 56 9C 78 9A AA BC 12 34 56 9C 78 9A AA BC
++#TRT Haber
++2600:000000:0005:0164:1FFF::10 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00
++#Fox Sports HD (30° W)
++2600:000000:0007:03EF:1FFF::F9 E8 D7 B8 C6 B5 A4 1F F9 E8 D7 B8 C6 B5 A4 1F
++#TRT 1 HD 
++2600:000000:0002:0021:1FFF::10 00 00 00 00 00 00 00 10 00 00 00 00 00 00 00
++#Chelsea TV (10°E)
++2600:000000:0005:01F4:1FFF::BF C8 66 ED 91 D3 B4 18 BF C8 66 ED 91 D3 B4 18
++#PTV Sports (38°E)
++2600:000000:0004:0103:0500::51 32 13 CC 9A DD EC CC 51 32 13 CC 9A DD EC CC
++#Music Now (8.0°W)
++2600:000000:0001:0101:1FFF::83 1D 3B DB 7F FF 37 B5 83 1D 3B DB 7F FF 37 B5
++#Fann (8.0°W)
++2600:000000:0002:0101:1FFF::3D 61 D5 73 1B B2 4E 1B 3D 61 D5 73 1B B2 4E 1B
++#Mkls Feed (8.0°W)
++2600:000000:0003:0021:1FFF::AA 8D 5E 95 A3 6E F7 08 AA 8D 5E 95 A3 6E F7 08
++#SKY-Formula1-Feed (3°E)
++2600:000000:0064:03E9:1FFF::1A 2B 3C 81 4D 5E 6F 1A 1A 2B 3C 81 4D 5E 6F 1A
++#(21.6°E) NBC HD Feed 
++2600:000000:0458:010C:1FFF::DC 7B 61 B8 D7 3A 07 18 DC 7B 61 B8 D7 3A 07 18
++#Super Tennis HD (13°E)
++2600:000000:4485:0475:1FFF::30 03 60 93 16 22 55 8D 30 03 60 93 16 22 55 8D
++#ERI TV Earth (30.5°E)
++2600:000000:0001:0020:1FFF::AB CD 00 78 43 21 00 64 AB CD 00 78 43 21 00 64
++#ARQ ENC 6 (7.0°E)
++2600:000000:0001:0020:1FFF::95 78 A8 B5 AD B3 84 E4 95 78 A8 B5 AD B3 84 E4
++#ART-Feed (53°E)
++2600:000000:1784:0116:1FFF::12 4A F6 52 7C D9 81 D6 12 4A F6 52 7C D9 81 D6
++#GTRK Samara (53.0°E)
++2600:000000:0002:138A:1FFF::AB 33 3E 1C D8 52 53 7D AB 33 3E 1C D8 52 53 7D
++#Imam Hussein TV 2
++2600:000000:002B:0413:1FFF::A1 B1 C1 13 D1 E1 F1 A3 A1 B1 C1 13 D1 E1 F1 A3
++#AL Jazzera Sport (7°E)
++2600:000000:0001:0020:1FFF::FF 9F 5D FB B0 7C 47 73 FF 9F 5D FB B0 7C 47 73
++#Ligue 1 HD
++2600:000000:0001:2DA7:1FFF::AA BB 20 85 13 CC DD BC AA BB 20 85 13 CC DD BC
++#JSC 2
++2600:000000:0006:00C9:1FFF::12 34 56 9C AB CD EF 67 12 34 56 9C AB CD EF 67
++#JSC 3
++2600:000000:0007:00CA:1FFF::12 34 56 9C AB CD EF 67 12 34 56 9C AB CD EF 67
++#JSC 4
++2600:000000:0008:00CB:1FFF::12 34 56 9C AB CD EF 67 12 34 56 9C AB CD EF 67
++#JSC 5
++2600:000000:0009:00CC:1FFF::12 34 56 9C AB CD EF 67 12 34 56 9C AB CD EF 67
++#JSC 6
++2600:000000:000A:00CD:1FFF::12 34 56 9C AB CD EF 67 12 34 56 9C AB CD EF 67
++#STS International
++2600:000000:0065:006F:1FFF::11 11 11 33 11 11 11 33 11 11 11 33 11 11 11 33
++#Opap / Betorium TV
++2600:000000:002C:0414:1FFF::AD D1 A0 1E AF 4B 1B 15 AD D1 A0 1E AF 4B 1B 15
++#Monitor Games TV
++2600:000000:002D:0415:1FFF::C0 37 9C 93 E0 8F BB 2A C0 37 9C 93 E0 8F BB 2A
++#NTV Ankara Büro
++2600:000000:0001:0020:1FFF::98 B0 AF F7 87 11 C6 5E 98 B0 AF F7 87 11 C6 5E
++#FC Bayern München TV
++2600:000000:0001:0800:1FFF::BB C1 35 B1 98 16 21 CF BB C1 35 B1 98 16 21 CF
++#Champions League Feed 
++2600:000000:0001:0020:1FFF::BC 33 58 47 06 68 05 73 BC 33 58 47 06 68 05 73
++#SCTV
++2600:000000:0001:03E9:1FFF::A4 12 CD 83 9E 50 B7 A5 A4 12 CD 83 9E 50 B7 A5
++#MagtiSat - Style TV
++2600:000000:03E9:0025:1FFF::13 5E AC 1D 22 FF 3B 5C 13 5E AC 1D 22 FF 3B 5C
++#MagtiSat - 3 Arkhi
++2600:000000:03EC:0410:1FFF::13 5E AC 1D 22 FF 3B 5C 13 5E AC 1D 22 FF 3B 5C
++#MagtiSat - Akhali Arkhi
++2600:000000:03EA:0028:1FFF::13 5E AC 1D 22 FF 3B 5C 13 5E AC 1D 22 FF 3B 5C
++#MagtiSat - Meore Arkhi
++2600:000000:03F2:0030:1FFF::13 5E AC 1D 22 FF 3B 5C 13 5E AC 1D 22 FF 3B 5C
++#MagtiSat - Apkhazetis HD
++2600:000000:03EF:0022:1FFF::13 5E AC 1D 22 FF 3B 5C 13 5E AC 1D 22 FF 3B 5C
++#MagtiSat - Kavkasia
++2600:000000:03F0:002E:1FFF::13 5E AC 1D 22 FF 3B 5C 13 5E AC 1D 22 FF 3B 5C
++#ERA Ukraina
++2600:000000:1AFE:1AFE:1FFF::18 10 20 48 12 18 00 2A 18 10 20 48 12 18 00 2A
++#Premier League TV HD
++2600:000000:007B:03E9:1FFF::11 C4 46 1B CE 34 7A 7C 11 C4 46 1B CE 34 7A 7C
++#Service 456 HD
++2600:000000:01C8:0FA0:1FFF::5D 8C 36 1F F2 A8 90 2A 5D 8C 36 1F F2 A8 90 2A
++#Fashion TV ES
++2600:000000:129D:008F:1FFF::E5 80 6E D3 C0 DC E7 83 E5 80 6E D3 C0 DC E7 83
++#Test HD - Fight Channel HD
++2600:000000:000E:00FD:1FFF::11 11 11 33 11 11 11 33 11 11 11 33 11 11 11 33
++#Eurofootball Gonki
++2600:000000:002E:0416:1FFF::E8 76 F0 4E 8B A5 11 41 E8 76 F0 4E 8B A5 11 41
++#7°E Feed - GCP PCO HD7
++2600:000000:0001:0100:1FFF::28 27 DA 29 CE DC 23 CD 28 27 DA 29 CE DC 23 CD
++#7°E Feed - RaiITA 647A
++2600:000000:0001:0100:1FFF::10 00 00 10 00 00 01 01 10 00 00 10 00 00 01 01
++#(10°E) Sahar 1
++2600:000000:0003:00CC:1FFF::00 00 23 23 01 15 10 26 00 00 23 23 01 15 10 26
++#(10°E) Sahar 2
++2600:000000:0004:00CF:1FFF::00 00 23 23 01 15 10 26 00 00 23 23 01 15 10 26
++#10°E Feed - GCSA AFCON CUP WF 
++2600:000000:002C:0020:1FFF::28 27 DA 29 CE DC 23 CD 28 27 DA 29 CE DC 23 CD
++#Fog TV
++2600:000000:0001:0020:1FFF::10 00 00 10 00 00 00 00 10 00 00 10 00 00 00 00
++#GCUK Enc 4
++2600::7532:0130:1FFF::15 36 24 6F 48 69 57 08 15 36 24 6F 48 69 57 08
++#BBCi (301)
++2600:000000:1C00:0384:1FFF::D5 81 F9 4F 24 11 2D 62 D5 81 F9 4F 24 11 2D 62
++#PTV K LAT
++2600:000000:0002:0101:0500::07 86 66 F3 22 91 10 C3 07 86 66 F3 22 91 10 C3
++#PTV K FEED
++2600:000000:0003:0102:0500::00 00 00 00 00 07 86 8D 00 00 00 00 00 07 86 8D
++#Al Kawthar
++2600:000000:0005:00CE:1FFF::00 00 23 23 01 15 10 26 00 00 23 23 01 15 10 26
++#Perec -4
++2600:000000:00FD:04E5:1FFF::AB C1 23 8F 45 67 89 35 AB C1 23 8F 45 67 89 35
++#MagtiSat - Tabula
++2600:000000:03F3:041A:1FFF::13 5E AC 1D 22 FF 3B 5C 13 5E AC 1D 22 FF 3B 5C
++#MagtiSat - Kvirike
++2600:000000:03F1:0442:1FFF::13 5E AC 1D 22 FF 3B 5C 13 5E AC 1D 22 FF 3B 5C
++#MagtiSat - Navigator TV
++2600:000000:03F4:0460:1FFF::13 5E AC 1D 22 FF 3B 5C 13 5E AC 1D 22 FF 3B 5C
++#Tandberg Services
++2600:000000:000E:00040:1FFF::AA BB 12 77 44 AA CB B9 AA BB 12 77 44 AA CB B9
++#Football Feed (3°E)
++2600:000000:0001:0020:1FFF::C7 93 25 7F B4 45 8B 84 C7 93 25 7F B4 45 8B 84
++#Arqiva HD2
++2600:000000:0001:0020:1FFF::21 27 25 6D 64 64 11 D9 21 27 25 6D 64 64 11 D9
++#PINK DSNG
++2600:000000:0001:0020:1FFF::38 11 13 5C 06 35 67 A2 38 11 13 5C 06 35 67 A2
++#AJA News 
++2600:000000:0001:0020:1FFF::AD CF 96 12 75 34 80 29 AD CF 96 12 75 34 80 29
++#MagtiSat - Maestro24
++2600:000000:03F6:0460:1FFF::13 5E AC 1D 22 FF 3B 5C 13 5E AC 1D 22 FF 3B 5C
++#FOG TV
++2600:000000:0011:09A6:1FFF::10 00 00 10 00 00 00 00 10 00 00 10 00 00 00 00
++#TV5
++2600:000000:0005:01F4:1FFF::11 11 22 44 22 33 33 88 11 11 22 44 22 33 33 88
++#RESUMEN 10-5
++2600:000000:0011:0101:1FFF::12 06 20 38 13 12 06 2B 12 06 20 38 13 12 06 2B
++#ERT Digital - NET
++2600:000000:000A:0104:1FFF::A1 B2 C3 16 D4 E5 F8 B1 A1 B2 C3 16 D4 E5 F8 B1
++#ERT Digital - ET1
++2600:000000:0014:0100:1FFF::A1 B2 C3 16 D4 E5 F8 B1 A1 B2 C3 16 D4 E5 F8 B1
++#ERT Digital - ET3
++2600:000000:001E:0101:1FFF::A1 B2 C3 16 D4 E5 F8 B1 A1 B2 C3 16 D4 E5 F8 B1
++#ERT Digital - ERT HD
++2600:000000:0028:0102:1FFF::A1 B2 C3 16 D4 E5 F8 B1 A1 B2 C3 16 D4 E5 F8 B1
++#MBC Group 3
++2600:000000:000A:03E8:1FFF::12 12 12 36 12 12 12 36 12 12 12 36 12 12 12 36
++#TVI INTERNACIONAL -USA BEAM
++2600::500:100:1FFF::12 48 16 70 32 64 12 A8 12 48 16 70 32 64 12 A8
++#Football Feed 3D (10°E)
++2600:000000:0001:0020:1FFF::C6 22 FD E5 A2 37 A7 80 C6 22 FD E5 A2 37 A7 80
++#Radio Service 1 (42°E)
++2600:000000:0051:0051:1FFF::BA BA 00 74 00 00 00 00 BA BA 00 74 00 00 00 00
++#Radio Service 2 (42°E)
++2600:000000:0052:0052:1FFF::BA BA 00 74 00 00 00 00 BA BA 00 74 00 00 00 00
++#NLO TV (4.8°E)
++2600:000000:1A18:1A19:1FFF::A5 EB 22 B2 57 6F 25 EB A5 EB 22 B2 57 6F 25 EB
++#Fox Crime Africa 
++2600:000000:02C3:02C3:1FFF::31 05 13 49 31 05 13 49 31 05 13 49 31 05 13 49
++# SoftC
+diff --git a/files/oscam.dvbapi b/files/oscam.dvbapi
+new file mode 100644
+index 0000000000000000000000000000000000000000..f60941aa7181acfb7f88a977584d21f793f20d8a
+--- /dev/null
++++ b/files/oscam.dvbapi
+@@ -0,0 +1,51 @@
++# Delay answers that come too fast (e.g. from cache)
++D: 0500 90
++D: 1830 320
++D: 1843 320
++D: 098C 120
++D: 09C4 120
++
++# For BBC 27.5°W
++# TV
++A:::1044:0064::: 2600:000000:1FFF # BBC One England
++A:::107c:1004::: 2600:000000:1FFF # BBC One Scottland
++A:::107d:13ec::: 2600:000000:1FFF # BBC One Northern Ireland
++A:::107e:0c1c::: 2600:000000:1FFF # BBC One Wales
++A:::10bf:00c8::: 2600:000000:1FFF # BBC Two England
++A:::10c0:012c::: 2600:000000:1FFF # BBC Three
++A:::1100:01f4::: 2600:000000:1FFF # BBC News
++A:::1140:0a8c::: 2600:000000:1FFF # BBC Red Button
++A:::11c0:0190::: 2600:000000:1FFF # BBC Four
++A:::1200:02bc::: 2600:000000:1FFF # CBBC
++A:::1240:0320::: 2600:000000:1FFF # CBeebies
++A:::1280:0258::: 2600:000000:1FFF # BBC Parliament
++A:::12fc:0af0::: 2600:000000:1FFF # BBC Alba
++A:::1c00:0384::: 2600:000000:1FFF # (301.)
++A:::1c40:0b54::: 2600:000000:1FFF # (302.)
++A:::4440:17d4::: 2600:000000:1FFF # BBC Two HD
++A:::4484:19c8::: 2600:000000:1FFF # BBC One HD
++A:::44c8:1838::: 2600:000000:1FFF # ITV 1 Central West HD
++A:::4500:189c::: 2600:000000:1FFF # Channel 4 HD
++A:::45c0:1964::: 2600:000000:1FFF # STV HD
++A:::4600:1b58::: 2600:000000:1FFF # BBC Three HD
++A:::46c0:1bbc::: 2600:000000:1FFF # CBBC HD
++A:::4e80:1a90::: 2600:000000:1FFF # UTV HD
++A:::4f80:1d4c::: 2600:000000:1FFF # Film 4+1 UK
++# Radio
++A:::1600:0578::: 2600:000000:1FFF # BBC R5L
++A:::1640:05dc::: 2600:000000:1FFF # BBC R5SX
++A:::1680:0640::: 2600:000000:1FFF # BBC 6 Music
++A:::16c0:06a4::: 2600:000000:1FFF # BBC Radio 7
++A:::1700:0708::: 2600:000000:1FFF # BBC 1 Xtra
++A:::1740:076c::: 2600:000000:1FFF # BBC Asian Net
++A:::1780:07d0::: 2600:000000:1FFF # BBC World Sv
++A:::183c:08fc::: 2600:000000:1FFF # BBC Radio Scotland
++A:::187c:0960::: 2600:000000:1FFF # BBC Radio N Gael
++A:::18bd:09c4::: 2600:000000:1FFF # BBC Radio Ulster
++A:::18fd:0a28::: 2600:000000:1FFF # BBC Radio Foyle
++A:::193e:0834::: 2600:000000:1FFF # BBC Radio Wales
++A:::197e:0898::: 2600:000000:1FFF # BBC Radio Cymru
++A:::1a40:03e8::: 2600:000000:1FFF # BBC Radio 1
++A:::1a80:044c::: 2600:000000:1FFF # BBC Radio 2
++A:::1ac0:04b0::: 2600:000000:1FFF # BBC Radio 3
++A:::1b00:0514::: 2600:000000:1FFF # BBC Radio 4
+diff --git a/files/oscam.server b/files/oscam.server
+new file mode 100644
+index 0000000000000000000000000000000000000000..e3d41f083cd3a010a0d0a40bc6ca2454e52f1449
+--- /dev/null
++++ b/files/oscam.server
+@@ -0,0 +1,188 @@
++# oscam.server generated automatically by Streamboard OSCAM 1.20-modern_svn SVN r1282
++# Read more: http://www.streamboard.tv/svn/oscam/trunk/Distribution/doc/txt/oscam.server.txt
++
++[reader]
++label                         = HS-Server-1
++enable                        = 0
++protocol                      = cccam
++device                        = hs-server,12000
++user                          = User
++password                      = Password
++inactivitytimeout             = 30
++reconnecttimeout              = 10
++group                         = 2
++cccversion                    = 2.3.0
++ccckeepalive                  = 1
++cccreshare                    = 1
++audisabled                    = 1
++
++[reader]
++label                         = Internal_1_Redlight_Mega
++enable                        = 0
++protocol                      = internal
++device                        = /dev/sci1
++pincode                       = 0000
++detect                        = cd
++mhz                           = 450
++cardmhz                       = 2700
++ident                         = 0500:043800,050F00
++group                         = 1
++emmcache                      = 1,1,2,0
++
++[reader]
++label                         = Internal_1_Redlight_Premium
++enable                        = 0
++protocol                      = internal
++device                        = /dev/sci1
++pincode                       = 0000
++detect                        = cd
++mhz                           = 450
++cardmhz                       = 2700
++ident                         = 0500:043800
++group                         = 1
++emmcache                      = 1,1,2,0
++
++[reader]
++label                         = Internal_1_Redlight_Astra
++enable                        = 0
++protocol                      = internal
++device                        = /dev/sci1
++pincode                       = 0000
++detect                        = cd
++mhz                           = 450
++cardmhz                       = 2700
++ident                         = 0500:050F00
++group                         = 1
++emmcache                      = 1,1,2,0
++
++[reader]
++label                         = Internal_1_Brazzers
++enable                        = 0
++protocol                      = internal
++device                        = /dev/sci1
++detect                        = cd
++mhz                           = 450
++cardmhz                       = 2700
++ident                         = 0500:032500
++group                         = 1
++emmcache                      = 1,3,2,0
++
++[reader]
++label                         = Internal_1_hdplus01
++enable                        = 0
++protocol                      = internal
++device                        = /dev/sci1
++caid                          = 1830
++boxkey                        = A7642F57BC96D37C
++rsakey                        = BF358B5461863130686FC933FB541FFCED682F3680F09DBC1A23829FB3B2F766B9DD1BF3B3ECC9AD6661B753DCC3A9624156F9EB64E8168EF09E4D9C5CCA4DD5
++ecmwhitelist                  = 1830:92
++detect                        = cd
++cardmhz                       = 2700
++group                         = 1
++emmcache                      = 1,3,2,0
++auprovid                      = 003411
++
++[reader]
++label                         = Internal_1_hdplus02
++enable                        = 0
++protocol                      = internal
++device                        = /dev/sci1
++autospeed                     = 0
++caid                          = 1843
++boxkey                        = A7642F57BC96D37C
++rsakey                        = BF358B5461863130686FC933FB541FFCED682F3680F09DBC1A23829FB3B2F766B9DD1BF3B3ECC9AD6661B753DCC3A9624156F9EB64E8168EF09E4D9C5CCA4DD5
++ecmwhitelist                  = 1843:89
++detect                        = cd
++mhz                           = 450
++cardmhz                       = 2700
++ident                         = 1843:000000,003411,008011
++group                         = 1
++emmcache                      = 1,3,2,0
++auprovid                      = 003411
++
++[reader]
++label                         = Internal_1_ORF_0D95
++enable                        = 0
++protocol                      = internal
++device                        = /dev/sci1
++caid                          = 0D95
++detect                        = cd
++mhz                           = 368
++cardmhz                       = 368
++group                         = 1
++emmcache                      = 1,1,2,0
++
++[reader]
++label                         = Internal_1_ORF_0648
++enable                        = 0
++protocol                      = internal
++device                        = /dev/sci1
++caid                          = 0648
++boxkey                        = 1122334455667788
++rsakey                        = DF57B08C0F13E67BD17AD37EAAF4EAA25393F8A0EFE8ACE6708AAF97C985CBA8A6C13826963BD3092EB9FC72F773A430724706AA5E1D14E1747842D32069A12D
++force_irdeto                  = 1
++detect                        = cd
++mhz                           = 600
++cardmhz                       = 600
++group                         = 1
++emmcache                      = 1,1,2,0
++
++[reader]
++label                         = Internal_0_skyV13
++enable                        = 0
++protocol                      = internal
++device                        = /dev/sci0
++caid                          = 09C4
++boxid                         = 12345678
++detect                        = cd
++cardmhz                       = 2700
++group                         = 1
++emmcache                      = 1,3,2,0
++blockemm-unknown              = 1
++blockemm-u                    = 1
++blockemm-s                    = 1
++blockemm-g                    = 1
++saveemm-u                     = 1
++
++[reader]
++label                         = Internal_0_skyV14
++enable                        = 0
++protocol                      = internal
++device                        = /dev/sci0
++caid                          = 098C
++boxid                         = 12345678
++detect                        = cd
++cardmhz                       = 2700
++group                         = 1
++emmcache                      = 1,3,2,0
++blockemm-unknown              = 1
++blockemm-u                    = 1
++blockemm-s                    = 1
++blockemm-g                    = 1
++saveemm-u                     = 1
++
++[reader]
++label                         = Internal_1_SkyUK
++enable                        = 0
++protocol                      = internal
++device                        = /dev/sci1
++caid                          = 0963
++detect                        = cd
++mhz                           = 450
++cardmhz                       = 2700
++group                         = 1
++emmcache                      = 1,3,2,0
++blockemm-unknown              = 1
++blockemm-u                    = 1
++blockemm-s                    = 1
++blockemm-g                    = 1
++
++[reader]
++label                         = ConstCW
++description                   = ConstCW for BBC and others
++protocol                      = constcw
++device                        = /etc/tuxbox/config/oscam/oscam.constcw
++key                           = 0102030405060708091011121314
++reconnecttimeout              = 0
++group                         = 3
++
+diff --git a/files/softcam.oscam b/files/softcam.oscam
+new file mode 100644
+index 0000000000000000000000000000000000000000..12451a4f7cd084da64391af3276aed9b0c530ada
+--- /dev/null
++++ b/files/softcam.oscam
+@@ -0,0 +1,87 @@
++#!/bin/sh
++### BEGIN INIT INFO
++# Provides:          softcam
++# Required-Start:    $local_fs
++# Required-Stop:     
++# Should-Start:      $time $remote_fs cardserver
++# Should-Stop:     
++# Default-Start:     2 3 4 5
++# Default-Stop:      0 1 6
++# Short-Description: oscam
++# Description:       oscam SoftCAM, card reader and server.
++### END INIT INFO
++
++readlink $0 > /dev/null 2>&1 && CAM=$(basename $(readlink $0) | sed s#^softcam\.##)
++
++[ -z "$CAM" ] && CAM=$(basename $0 | sed s#^softcam\.##)
++
++if [ -z "$CAM" -o "$CAM" == "softcam" ]; then
++	unset CAM
++	for TESTCAM in oscam oscam-smod oscam-smod-ipv4only oscam-atv
++	do
++		[ -x /usr/bin/$TESTCAM ] && CAM=$TESTCAM && break
++	done
++fi
++
++[ -n "$CAM" ] || exit 1
++[ -x /usr/bin/$CAM ] || exit 1
++
++PIDFILE=/var/tmp/${CAM}.pid
++DESC="Softcam service $CAM"
++DAEMON=/usr/bin/$CAM
++
++case "$1" in
++start)
++	if [ -e $PIDFILE ]; then
++		PIDDIR=/proc/$(cat $PIDFILE)
++		if [ -d ${PIDDIR} ] && [[ $(readlink -f ${PIDDIR}/exe) == $DAEMON ]]; then
++			echo "$DESC already started; not starting."
++			exit 1
++		else
++			rm -f $PIDFILE
++		fi
++	fi
++	echo -n "Starting $DESC: "
++	ulimit -s 1024
++	$DAEMON --config-dir /etc/tuxbox/config/$CAM --daemon --pidfile $PIDFILE --restart 2 --utf8 2| grep -v "UTF-8 mode"
++	sleep 0.5
++	RETVAL=1
++	[ -e $PIDFILE ] && RETVAL=0
++	if [ "$RETVAL" -eq "0" ]; then
++		echo "OK"
++	else
++		echo "FAILED"
++	fi
++	exit $RETVAL
++	;;
++stop)
++	echo -n "Stopping $DESC: "
++	kill `cat $PIDFILE 2> /dev/null` 2> /dev/null
++	RETVAL=$?
++	if [ "$RETVAL" -eq "0" ]; then
++		echo "OK"
++	else
++		echo "FAILED"
++	fi
++	sleep 1
++	killall $CAM 2> /dev/null
++	exit $RETVAL
++	;;
++restart|reload)
++	$0 stop
++	sleep 1
++	$0 start
++	exit $?
++	;;
++version)
++	$CAM -V | grep 'Version\|IPv6' | sed 's/Version:[ ]*//' | sed 's/IPv6.*yes/with IPv6/g' | sed 's/IPv6.*no/IPv4-only/g' | sed ':a;N;$!ba;s/\n/ /g'
++	;;
++info)
++	$CAM -V | grep 'Version\|IPv6' | sed 's/Version:[ ]*//' | sed 's/IPv6.*yes/with IPv6/g' | sed 's/IPv6.*no/IPv4-only/g' | sed ':a;N;$!ba;s/\n/ /g'
++	;;
++*)
++	echo "Usage: $0 start|stop|restart"
++	exit 1
++	;;
++esac
++exit 0
+diff --git a/sample-bb/enigma2-plugin-softcams-oscam-schimmelreiter-ipv4.bb b/sample-bb/enigma2-plugin-softcams-oscam-schimmelreiter-ipv4.bb
+new file mode 100644
+index 0000000000000000000000000000000000000000..7d9167feace441bd9757fa922b7865a3f6c78f32
+--- /dev/null
++++ b/sample-bb/enigma2-plugin-softcams-oscam-schimmelreiter-ipv4.bb
+@@ -0,0 +1,12 @@
++include oscam-schimmelreiter.inc
++
++BINFILE = "oscam-smod"
++
++EXTRA_OECMAKE += "\
++	-DIPV6SUPPORT=0 \
++	"
++DESCRIPTION += "Note: You should never need this IPv4-ONLY version!"
++
++RPROVIDES_${PN}  = "softcam-${BINFILE}-ipv4"
++RREPLACES_${PN}  = "softcam-${BINFILE}"
++RCONFLICTS_${PN} = "softcam-${BINFILE}"
+diff --git a/sample-bb/enigma2-plugin-softcams-oscam-schimmelreiter.bb b/sample-bb/enigma2-plugin-softcams-oscam-schimmelreiter.bb
+new file mode 100644
+index 0000000000000000000000000000000000000000..1f537109bf4c1967d128402124bbce855db6c152
+--- /dev/null
++++ b/sample-bb/enigma2-plugin-softcams-oscam-schimmelreiter.bb
+@@ -0,0 +1,13 @@
++include oscam-schimmelreiter.inc
++
++BINFILE = "oscam-smod"
++
++EXTRA_OECMAKE += "\
++	-DIPV6SUPPORT=1 \
++	"
++
++DESCRIPTION += "- IPv6 support\nThis version can connect to servers using IPv6 and/or IPv4."
++
++RPROVIDES_${PN}  = "softcam-${BINFILE}"
++RREPLACES_${PN}  = "softcam-${BINFILE}-ipv4"
++RCONFLICTS_${PN} = "softcam-${BINFILE}-ipv4"
+diff --git a/sample-bb/oscam-schimmelreiter.inc b/sample-bb/oscam-schimmelreiter.inc
+new file mode 100644
+index 0000000000000000000000000000000000000000..c1d5da70f30e95d5180125d789e28fe2ea4a67f9
+--- /dev/null
++++ b/sample-bb/oscam-schimmelreiter.inc
+@@ -0,0 +1,106 @@
++MAINTAINER = "Schimmelreiter <Ziggy.SpaceRat@gmx.de>"
++SUMMARY = "OScam - Open Source Softcam - Schimmelreiter-Edition ${PV}"
++DESCRIPTION = "Combining the benefits of\n \
++- latest oscam-master\n \
++- modern interface\n \
++- emu support\n \
++"
++
++require conf/license/license-gplv2.inc
++inherit cmake gitpkgv
++
++LICENSE = "GPLv3"
++LIC_FILES_CHKSUM = "file://COPYING;md5=d32239bcb673463ab874e80d47fae504"
++
++SRCREV = "${AUTOREV}"
++PV = "1.20+git${SRCPV}"
++PKGV = "1.20+git${GITPKGV}"
++
++SRC_URI="git://github.com/Schimmelreiter-E2/oscam-smod.git;protocol=https;branch=master"
++
++S = "${WORKDIR}/git"
++F = "${WORKDIR}/git/files"
++
++PACKAGE_ARCH = "${DEFAULTTUNE}"
++#
++
++DEPENDS = "libusb openssl"
++
++EXTRA_OECMAKE += "\
++	-DWEBIF=1 \
++	-DWEBIF_LIVELOG=1 \
++	-DWEBIF_JQUERY=1 \
++	-DTOUCH=1 \
++	-DWITH_SSL=1 \
++	-DWITH_STAPI=0 \
++	-DHAVE_LIBUSB=1 \
++	-DSTATIC_LIBUSB=0 \
++	-DHAVE_PCSC=0 \
++	"
++
++do_configure_prepend() {
++    cp ${F}/SoftCam.Key ${S}/SoftCam.Key
++}
++
++do_compile_prepend() {
++    # Shitquake fucks up git revision detection, patch it in
++    export GITREV=$(echo ${GITPKGV} | perl -pe"s#\d+\+##") ; sed -i s#GIT_VERSION\ \"test\"#GIT_VERSION\ \"${GITREV}\"# ${S}/globals.h
++
++    # As we build for a STB, set default for dvbapi to 1 and don't hide idle clients
++    perl -i -pe 's:(OFS\(dvbapi_enabled\),[ \t]*?)0\),:${1}1\),:g' ${S}/oscam-config-global.c
++    perl -i -pe 's:(OFS\(http_hide_idle_clients\),[ \t]*?)1\),:${1}0\),:g' ${S}/oscam-config-global.c
++
++    LDFLAGS="${LDFLAGS} -Wl,--format=binary -Wl,SoftCam.Key -Wl,--format=default"
++}
++
++do_install() {
++    install -d ${D}/${bindir}
++    install -m 0755 ${WORKDIR}/build/oscam ${D}/usr/bin/${BINFILE}
++    install -d ${D}/${sysconfdir}/init.d
++    install -m 0755 ${F}/softcam.oscam ${D}/${sysconfdir}/init.d/softcam.${BINFILE}
++    install -d ${D}/${sysconfdir}/tuxbox/config/${BINFILE}
++    install -m 0644 ${F}/oscam.dvbapi ${D}/${sysconfdir}/tuxbox/config/${BINFILE}
++
++    # Uncomment for a pre-defined constcw-Reader
++    #install -m 0644 ${F}/oscam.constcw ${D}/${sysconfdir}/tuxbox/config/${BINFILE}
++    #install -m 0644 ${F}/oscam.server ${D}/${sysconfdir}/tuxbox/config/${BINFILE}
++    #sed -i s#config/oscam/oscam.constcw#config/${BINFILE}/oscam.constcw# ${D}/${sysconfdir}/tuxbox/config/${BINFILE}/oscam.server
++}
++
++FILES_${PN} = "/usr /etc/init.d /etc/tuxbox"
++CONFFILES_${PN} = "/etc/tuxbox/config/${BINFILE}"
++
++pkg_prerm_${PN} () {
++	if [ "x$D" == "x" ]; then
++		/etc/init.d/softcam.${BINFILE} stop 2>/dev/null || true
++	fi
++	OLDLINK="`readlink -f $D/etc/init.d/softcam`" 2>/dev/null
++	rm -f "$D/etc/init.d/softcam"
++	if [ "${OLDLINK}" == "$D/etc/init.d/softcam.${BINFILE}" -a -f $D/etc/init.d/softcam.None ]
++	then
++		echo "${BINFILE} was selected, now selecting None as softcam"
++		ln -s "softcam.None" "$D/etc/init.d/softcam"
++	fi
++	exit 0
++}
++
++pkg_postinst_${PN} () {
++	[ "x$D" == "x" ] && [ -e "/etc/init.d/softcam" ] && /etc/init.d/softcam stop 2>/dev/null || true
++	#if [ ! -e "$D/etc/init.d/softcam" ] || [ "$D/etc/init.d/softcam.None" == "`readlink -f $D/etc/init.d/softcam`" ]
++	#then
++		rm -f "$D/etc/init.d/softcam" 2>/dev/null
++		ln -s "softcam.${BINFILE}" "$D/etc/init.d/softcam"
++		echo "Switching default softcam to ${BINFILE}"
++	#fi
++
++	if [ "x$D" == "x" ]; then
++		if [ "$D/etc/init.d/softcam.${BINFILE}" == "`readlink -f $D/etc/init.d/softcam`" ]
++		then
++			echo "Softcam is selected as default, (re)starting ${BINFILE}"
++			$D/etc/init.d/softcam.${BINFILE} restart || true
++		fi
++	fi
++	exit 0
++}
++
++INSANE_SKIP_${PN} += "already-stripped"
+diff --git a/scripts/git-up.sh b/scripts/git-up.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..2ef9fd020a8e7e109ad78002063b1a0b993e38f3
+--- /dev/null
++++ b/scripts/git-up.sh
+@@ -0,0 +1,83 @@
++#!/bin/bash
++#
++# git-up.sh - update oscam-smod from oscam-master (via the oscam-emu mirror)
++#
++# Replaces svn-up.sh: oscam is no longer maintained in SVN (oscam-trunk) but in
++# git (oscam-master, https://git.streamboard.info/common/oscam). The emulator is
++# maintained on top of it by https://github.com/oscam-mirror/oscam-emu, so we
++# merge that.
++#
++# Usage: scripts/git-up.sh [--master-only] [target-commit]
++#   --master-only  merge plain oscam-master instead of the oscam-emu mirror
++#                  (the former name --trunk-only still works)
++#   target-commit  merge up to this commit/tag (default: latest)
++#
++# On branches whose name contains "family-cak7" the Nagra CAK7 files are kept
++# as they are (family forum patch); oscam-master changes to them are skipped and
++# listed.
++# On any other conflict the script stops; resolve, "git add", "git commit".
++
++set -e
++cd "$(git rev-parse --show-toplevel)"
++
++OSCAM_URL="https://git.streamboard.info/common/oscam.git"
++EMU_URL="https://github.com/oscam-mirror/oscam-emu.git"
++CAK7_FILES="reader-nagracak7.c reader-nagra-common.c reader-nagra-common.h reader-nagra.c csctapi/icc_async.c"
++
++SOURCE=emu
++if [ "$1" = "--master-only" ] || [ "$1" = "--trunk-only" ]; then SOURCE=oscam-master; shift; fi
++
++# the remote was called "trunk" before
++if git remote get-url trunk >/dev/null 2>&1 && ! git remote get-url oscam-master >/dev/null 2>&1; then
++	git remote rename trunk oscam-master
++fi
++git remote get-url oscam-master >/dev/null 2>&1 || git remote add oscam-master "$OSCAM_URL"
++git remote get-url emu   >/dev/null 2>&1 || git remote add emu "$EMU_URL"
++
++if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
++	echo "Working tree not clean - commit or stash first." >&2
++	exit 1
++fi
++
++echo "Fetching oscam-master ..."
++git fetch --quiet --tags oscam-master master
++if [ "$SOURCE" = "emu" ]; then
++	echo "Fetching oscam-emu mirror ..."
++	git fetch --quiet --no-tags emu master
++fi
++
++TARGET=${1:-$SOURCE/master}
++if git merge-base --is-ancestor "$TARGET" HEAD; then
++	echo "Already up to date ($(git rev-parse --short "$TARGET"))."
++	exit 0
++fi
++
++# oscam-master revision of the target: CS_VERSION in globals.h ends with the revision
++REV=$(git show "$TARGET:globals.h" | sed -n 's/^#define CS_VERSION[[:space:]]*"[^"]*-\([0-9]*\)".*/\1/p' | head -1)
++echo "Merging $SOURCE $(git rev-parse --short "$TARGET") (oscam-master r${REV:-?}) ..."
++
++BRANCH=$(git branch --show-current)
++if git merge --no-ff --no-commit "$TARGET" -m "[oscam-master] Sync with r${REV:-?}"; then
++	:
++fi
++
++if [[ "$BRANCH" == *family-cak7* ]]; then
++	for f in $CAK7_FILES; do
++		if ! git diff --quiet HEAD -- "$f" 2>/dev/null || git ls-files -u -- "$f" | grep -q .; then
++			git checkout HEAD -- "$f"
++			git add -- "$f"
++			echo "  kept family CAK7 version of $f (oscam-master changes skipped)"
++		fi
++	done
++fi
++
++if git ls-files -u | grep -q .; then
++	echo
++	echo "Conflicts - resolve these files, then 'git add' them and 'git commit':"
++	git diff --name-only --diff-filter=U | sed 's/^/  /'
++	exit 2
++fi
++
++git commit --no-edit
++echo "Done: now at oscam-master r${REV:-?}."
++echo "patches-ahead/ still belongs to the old state: see patches-ahead/README.md (scripts/patches.sh rebase)."
+diff --git a/scripts/modern-up.sh b/scripts/modern-up.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..e0e61bf13e880382e772c2a60592d741a7ddb69e
+--- /dev/null
++++ b/scripts/modern-up.sh
+@@ -0,0 +1,15 @@
++#!/bin/bash
++
++git stash
++
++TRUNK=1532
++SUCCESS=true
++
++while [ $SUCCESS == true ]; do
++	SUCCESS=false
++	let TRUNK+=1
++	[ $TRUNK = 1520 ] && exit 0
++	echo "Getting patch to svn $TRUNK"
++	wget -nv -O modern${TRUNK}.patch "http://www.streamboard.tv/oscam-addons/changeset/${TRUNK}/modern?format=diff&new=${TRUNK}"
++	[ $? == 0 ] && cat modern${TRUNK}.patch | patch -p1 -l -s && SUCCESS=true
++done
+diff --git a/scripts/patches.sh b/scripts/patches.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..af94f3fce4c86ddc724eb73f19f0b38196d081ea
+--- /dev/null
++++ b/scripts/patches.sh
+@@ -0,0 +1,193 @@
++#!/bin/bash
++#
++# The patch series in patches-ahead/: oscam-master + all patches = oscam-smod.
++#
++#   scripts/patches.sh check             apply the series to its base and compare the result
++#                                        with HEAD (everything except patches-ahead/ itself)
++#   scripts/patches.sh worktree N DIR    put the base with the first N patches into DIR
++#   scripts/patches.sh import            make the branch patches-work: the base with one
++#                                        commit for every patch
++#   scripts/patches.sh export [BASE]     write the series from the commits of patches-work
++#                                        (BASE: the commit of oscam-master the branch starts
++#                                        at, needed after a rebase)
++#   scripts/patches.sh fold NAME         put what the series lacks compared with HEAD into
++#                                        the patch NAME (the file name without number and
++#                                        ".patch")
++#   scripts/patches.sh rebase NEWBASE    move the series to another commit of oscam-master
++#
++# See patches-ahead/README.md for how the series is kept up to date.
++
++set -e
++cd "$(git rev-parse --show-toplevel)"
++
++DIR=patches-ahead
++WORK=patches-work
++
++die() { echo "patches.sh: $*" >&2; exit 1; }
++
++base() {
++	[ -f $DIR/BASE ] || die "$DIR/BASE is missing"
++	local b
++	b=$(head -n 1 $DIR/BASE | cut -d' ' -f1)
++	git cat-file -e "$b^{commit}" 2>/dev/null || die "the base $b is not in this repository (a shallow clone? fetch the full history)"
++	echo "$b"
++}
++
++series() { ls $DIR/[0-9][0-9][0-9][0-9]-*.patch; }
++
++# Subject and description of a patch: what stands before the first line with "---"
++subject() { sed -n '1s/^Subject: //p' "$1"; }
++body() { sed -n '2,/^---$/p' "$1" | sed '$d' | sed '1{/^$/d}'; }
++
++DIFF="git -c core.quotepath=off -c diff.algorithm=myers diff --no-color --no-ext-diff --no-renames --full-index --src-prefix=a/ --dst-prefix=b/"
++
++case "$1" in
++check)
++	BASE=$(base)
++	git merge-base --is-ancestor "$BASE" HEAD || die "the base $BASE is not part of HEAD"
++	TMP=$(mktemp -d)
++	trap 'rm -rf "$TMP"' EXIT
++	export GIT_INDEX_FILE="$TMP/index"
++	git read-tree "$BASE"
++	n=0
++	for p in $(series); do
++		git apply --cached --whitespace=nowarn "$p" || die "$p does not apply"
++		n=$((n + 1))
++	done
++	got=$(git write-tree)
++	git read-tree HEAD
++	git rm -r -q --cached $DIR
++	want=$(git write-tree)
++	if [ "$got" = "$want" ]; then
++		echo "ok: $(git rev-parse --short "$BASE") + $n patches = $(git rev-parse --short HEAD)"
++	else
++		echo "The series does not give this tree. From the series to the tree:"
++		git --no-pager diff --stat "$got" "$want"
++		exit 1
++	fi
++	;;
++
++worktree)
++	[ -n "$2" ] && [ -n "$3" ] || die "usage: patches.sh worktree N DIR"
++	BASE=$(base)
++	git worktree add -q --detach "$3" "$BASE"
++	n=0
++	for p in $(series); do
++		[ $n -lt "$2" ] || break
++		git -C "$3" apply --whitespace=nowarn "$PWD/$p" || die "$p does not apply"
++		n=$((n + 1))
++	done
++	echo "$3: $(git rev-parse --short "$BASE") + $n patches"
++	;;
++
++import)
++	BASE=$(base)
++	git show-ref -q --verify refs/heads/$WORK && die "the branch $WORK exists already, delete it first"
++	TMP=$(mktemp -d)
++	trap 'rm -rf "$TMP"' EXIT
++	export GIT_INDEX_FILE="$TMP/index"
++	git read-tree "$BASE"
++	parent=$BASE
++	for p in $(series); do
++		git apply --cached --whitespace=nowarn "$p" || die "$p does not apply"
++		name=$(basename "$p" .patch)
++		{ subject "$p"; echo; body "$p"; echo; echo "Patch-Name: ${name#[0-9][0-9][0-9][0-9]-}"; } > "$TMP/msg"
++		parent=$(git commit-tree "$(git write-tree)" -p "$parent" -F "$TMP/msg")
++	done
++	git branch $WORK "$parent"
++	echo "$WORK: $(git rev-parse --short "$BASE") + $(git rev-list --count "$BASE..$WORK") commits"
++	;;
++
++export)
++	git show-ref -q --verify refs/heads/$WORK || die "there is no branch $WORK"
++	BASE=${2:-$(base)}
++	BASE=$(git rev-parse --verify "$BASE^{commit}")
++	git merge-base --is-ancestor "$BASE" $WORK || die "$BASE is not part of $WORK, give the base the branch starts at"
++	rm -f $DIR/[0-9][0-9][0-9][0-9]-*.patch
++	n=0
++	for c in $(git rev-list --reverse "$BASE..$WORK"); do
++		n=$((n + 1))
++		name=$(git log -1 --format=%B "$c" | sed -n 's/^Patch-Name: //p' | tail -n 1)
++		[ -n "$name" ] || die "commit $(git rev-parse --short "$c") has no Patch-Name: line"
++		f=$(printf '%s/%04d-%s.patch' $DIR $n "$name")
++		{
++			echo "Subject: $(git log -1 --format=%s "$c")"
++			echo
++			git log -1 --format=%b "$c" | sed '/^Patch-Name: /d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
++			echo "---"
++			git --no-pager -c core.quotepath=off diff --no-color --no-renames --stat=100 "$c~1" "$c"
++			echo
++			$DIFF "$c~1" "$c"
++		} > "$f"
++	done
++	echo "$BASE" > $DIR/BASE
++	echo "$n patches on $(git rev-parse --short "$BASE") written to $DIR/"
++	;;
++
++fold)
++	[ -n "$2" ] || die "usage: patches.sh fold NAME"
++	BASE=$(base)
++	target=$(ls $DIR/[0-9][0-9][0-9][0-9]-"$2".patch 2>/dev/null) || die "there is no patch named $2"
++	TMP=$(mktemp -d)
++	trap 'rm -rf "$TMP"' EXIT
++	export GIT_INDEX_FILE="$TMP/index"
++	git read-tree "$BASE"
++	for p in $(series); do
++		git apply --cached --whitespace=nowarn "$p" || die "$p does not apply"
++	done
++	got=$(git write-tree)
++	git read-tree HEAD
++	git rm -r -q --cached $DIR
++	want=$(git write-tree)
++	[ "$got" != "$want" ] || { echo "nothing to do: the series gives this tree already"; exit 0; }
++	$DIFF "$got" "$want" > "$TMP/rest.diff"
++	# once more, with the rest right after the chosen patch
++	git read-tree "$BASE"
++	for p in $(series); do
++		before=$(git write-tree)
++		git apply --cached --whitespace=nowarn "$p" 2>/dev/null || die "$p does not apply any more once $2 has the change - use import and export"
++		if [ "$p" = "$target" ]; then
++			git apply --cached --whitespace=nowarn "$TMP/rest.diff" 2>/dev/null || die "the difference does not apply right after $2, it needs a later patch - use import and export"
++		fi
++		after=$(git write-tree)
++		{
++			sed -n '1,/^---$/p' "$p"
++			git --no-pager -c core.quotepath=off diff --no-color --no-renames --stat=100 "$before" "$after"
++			echo
++			$DIFF "$before" "$after"
++		} > "$TMP/new"
++		cmp -s "$TMP/new" "$p" || { cp "$TMP/new" "$p"; echo "changed: $p"; }
++	done
++	[ "$(git write-tree)" = "$want" ] || die "the result is not this tree - use import and export"
++	;;
++
++rebase)
++	[ -n "$2" ] || die "usage: patches.sh rebase NEWBASE"
++	BASE=$(base)
++	NEW=$(git rev-parse --verify "$2^{commit}") || die "$2 is not a commit"
++	git show-ref -q --verify refs/heads/$WORK || "$0" import
++	TMP=$(mktemp -d)
++	trap 'rm -rf "$TMP"' EXIT
++	export GIT_INDEX_FILE="$TMP/index"
++	git read-tree "$NEW"
++	parent=$NEW
++	for c in $(git rev-list --reverse "$BASE..$WORK"); do
++		$DIFF "$c~1" "$c" > "$TMP/p"
++		git apply --cached --3way --whitespace=nowarn "$TMP/p" 2>"$TMP/err" || {
++			cat "$TMP/err" >&2
++			die "\"$(git log -1 --format=%s "$c")\" needs a hand: git rebase --onto $(git rev-parse --short "$NEW") $(git rev-parse --short "$BASE") $WORK, then: patches.sh export $(git rev-parse --short "$NEW")"
++		}
++		git log -1 --format=%B "$c" > "$TMP/msg"
++		parent=$(git commit-tree "$(git write-tree)" -p "$parent" -F "$TMP/msg")
++	done
++	git branch -f $WORK "$parent"
++	unset GIT_INDEX_FILE
++	"$0" export "$NEW"
++	echo "now see what \"patches.sh check\" says"
++	;;
++
++*)
++	sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'
++	exit 1
++	;;
++esac

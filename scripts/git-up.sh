@@ -80,3 +80,4 @@ fi
 
 git commit --no-edit
 echo "Done: now at oscam-master r${REV:-?}."
+echo "patches-ahead/ still belongs to the old state: see patches-ahead/README.md (scripts/patches.sh rebase)."

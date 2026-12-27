@@ -31,3 +31,26 @@ jobs:
           ./config.sh -E all
           make USE_SSL=1
           echo done!
+
+  patches:
+    name: Patch series
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: oscam-master with the patches in patches-ahead is this tree
+        run: scripts/patches.sh check
+
+      - name: Install prerequisites
+        run: |
+          sudo apt-get -q update
+          sudo apt-get install -y libssl-dev libusb-1.0-0-dev libpcsclite-dev libdvbcsa-dev
+
+      - name: Build oscam-master with the modern WebIF alone
+        run: |
+          scripts/patches.sh worktree 1 "$RUNNER_TEMP/modern"
+          cd "$RUNNER_TEMP/modern"
+          ./config.sh -E all
+          make USE_SSL=1

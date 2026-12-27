@@ -1,0 +1,479 @@
+Subject: smod: version, defaults and behaviour of oscam-smod
+
+- The version names oscam-smod (number of commits and commit) next to
+  the revision of oscam-master and of the emulator: in the name of the
+  binary, at the start of the build and in the WebIF, which links to
+  both commits.
+- Built by default: more protocols and card readers, anti-cascading,
+  cache exchange, cw cycle check, IPv6, SSL; -O3 and, where the
+  compiler knows them, SSE options.
+- Defaults at run time: configuration in /etc/tuxbox/config; no log to
+  stdout; httpallowed covers all IPv4 addresses and the usual IPv6
+  ranges; unlockparental, preferlocalcards, the reload_* options and
+  httpshowecminfo are on; block_same_ip and block_same_name are off;
+  httphidetype is "sh"; the dvbapi has au = 1 and the user "dvbapi".
+- chk_if_ignore_checksum() always says yes for a list of CAIDs and
+  providers.
+- The ECM info of the readers in the WebIF follows httpshowreaderinfo.
+---
+ CMakeLists.txt           |  8 ++++++++
+ Makefile                 | 30 +++++++++++++++++++++---------
+ config.h                 | 38 +++++++++++++++++++-------------------
+ config.sh                | 24 ++++++++++++++++++++----
+ globals.h                | 17 +++++++++++++----
+ module-webif.c           |  5 ++++-
+ oscam-chk.c              | 20 ++++++++++++++++++++
+ oscam-config-global.c    | 36 ++++++++++++++++++------------------
+ webif/status/status.html |  3 ++-
+ 9 files changed, 125 insertions(+), 56 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 4c031a4f639af5f1c6d03e02b0b518e888a54c05..02fd29db86d42184dd87db88ee16cdbd2c7bb410 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -925,6 +925,14 @@ execute_process (COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/config.sh --oscam-commit CO
+ add_definitions ("-D'CS_GIT_COMMIT=\"${CS_GIT_COMMIT}\"'")
+ string(TIMESTAMP CS_BUILD_DATE "%d.%m.%Y %H:%M:%S")
+ add_definitions ("-D'CS_BUILD_DATE=\"${CS_BUILD_DATE}\"'")
++execute_process (COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/config.sh --oscam-revision COMMAND cut -d "+" -f4 COMMAND sed -e "s/svn//" COMMAND tr -d '\n' OUTPUT_VARIABLE CS_SVN_VERSION)
++add_definitions ("-D'CS_SVN_VERSION=\"${CS_SVN_VERSION}\"'")
++
++execute_process (COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/config.sh --oscam-revision COMMAND cut -d "+" -f1-3 COMMAND tr -d '\n' OUTPUT_VARIABLE CS_SMOD_VERSION)
++add_definitions ("-D'CS_SMOD_VERSION=\"${CS_SMOD_VERSION}\"'")
++
++execute_process (COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/config.sh --oscam-revision COMMAND cut -d "+" -f3 COMMAND tr -d '\n' OUTPUT_VARIABLE CS_SMOD_VERSION_HASH)
++add_definitions ("-D'CS_SMOD_VERSION_HASH=\"${CS_SMOD_VERSION_HASH}\"'")
+ 
+ execute_process(COMMAND ${CMAKE_C_COMPILER} -dumpmachine COMMAND tr -d '\n' OUTPUT_VARIABLE CS_TARGET)
+ add_definitions ("-D'CS_TARGET=\"${CS_TARGET}\"'")
+diff --git a/Makefile b/Makefile
+index f6742761c6641a22981043348364076784986a76..00a2a72dd6baecc8bfb503d4eddd2eb56a787f89 100644
+--- a/Makefile
++++ b/Makefile
+@@ -7,6 +7,8 @@ SHELL = /bin/sh
+ VER        := $(shell ./config.sh --oscam-version)
+ GIT_SHA    := $(shell ./config.sh --oscam-commit)
+ BUILD_DATE := $(shell date +"%d.%m.%Y %T")
++SMOD_REV   := $(shell ./config.sh --oscam-revision | cut -d "+" -f1-3)
++OSCAM_REV  := $(shell ./config.sh --oscam-revision | cut -d "+" -f4 | sed -e "s/svn//")
+ 
+ uname_S := $(shell sh -c 'uname -s 2>/dev/null || echo not')
+ 
+@@ -57,6 +59,9 @@ override STD_LIBS := $(LIB_PTHREAD) $(LIB_DL)
+ override STD_DEFS := -D'CS_VERSION="$(VER)"'
+ override STD_DEFS += -D'CS_GIT_COMMIT="$(GIT_SHA)"'
+ override STD_DEFS += -D'CS_BUILD_DATE="$(BUILD_DATE)"'
++override STD_DEFS += -D'CS_SVN_VERSION="$(OSCAM_REV)"'
++override STD_DEFS += -D'CS_SMOD_VERSION="$(SMOD_REV)"'
++override STD_DEFS += -D'CS_SMOD_VERSION_HASH="$(shell ./config.sh --oscam-revision | cut -d "+" -f3)"'
+ override STD_DEFS += -D'CS_CONFDIR="$(CONF_DIR)"'
+ 
+ CC = $(CROSS_DIR)$(CROSS)gcc
+@@ -74,12 +79,12 @@ CC_WARN = -W -Wall -Wshadow -Wredundant-decls -Wstrict-prototypes -Wold-style-de
+ # Compiler optimizations
+ CCVERSION := $(shell $(CC) --version 2>/dev/null | head -n 1)
+ ifneq (,$(findstring clang,$(CCVERSION)))
+-	CC_OPTS = -O2 -ggdb -pipe -ffunction-sections -fdata-sections -fomit-frame-pointer
++	CC_OPTS = -O3 -ggdb -pipe -ffunction-sections -fdata-sections -funroll-loops -fomit-frame-pointer
+ else
+-	CC_OPTS = -O2 -ggdb -pipe -ffunction-sections -fdata-sections -fomit-frame-pointer -fno-schedule-insns
++	CC_OPTS = -O3 -ggdb -pipe -ffunction-sections -fdata-sections -funroll-loops -fomit-frame-pointer -fno-schedule-insns
+ endif
+ 
+-LDFLAGS = -Wl,--gc-sections
++LDFLAGS += -Wl,--gc-sections
+ 
+ # Enable sse2 on x86, neon on arm
+ TARGETHELP := $(shell $(CC) --target-help 2>&1)
+@@ -151,6 +156,13 @@ ifeq "$(shell ./config.sh --enabled WITH_SIGNING)" "Y"
+ 	endif
+ endif
+ 
++TARGETHELP := $(shell $(CC) --target-help 2>&1)
++ifneq (,$(findstring sse2,$(TARGETHELP)))
++override CFLAGS += -fexpensive-optimizations -mmmx -msse -msse2 -msse3
++else
++override CFLAGS += -fexpensive-optimizations
++endif
++
+ # The linker for powerpc have bug that prevents --gc-sections from working
+ # Check for the linker version and if it matches disable --gc-sections
+ # For more information about the bug see:
+@@ -224,7 +236,7 @@ else
+ endif
+ 
+ ifeq ($(uname_S),Cygwin)
+-	DEFAULT_PCSC_LIB += -lwinscard
++	DEFAULT_PCSC_LIB = -lwinscard
+ endif
+ 
+ # Function to initialize USE related variables
+@@ -307,9 +319,9 @@ CLEAN_BUILD_DIRS := $(sort $(BUILD_DIR) $(TESTS_BUILD_DIR))
+ # These variables will be used to select only needed files for compilation
+ -include $(OBJDIR)/config.mak
+ 
+-OSCAM_BIN := $(BINDIR)/oscam-$(VER)@$(GIT_SHA)-$(subst cygwin,cygwin.exe,$(TARGET))
++OSCAM_BIN := $(BINDIR)/oscam-$(VER)+$(SMOD_REV)-$(subst cygwin,cygwin.exe,$(TARGET))
+ TESTS_BIN := tests.bin
+-LIST_SMARGO_BIN := $(BINDIR)/list_smargo-$(VER)@$(GIT_SHA)-$(subst cygwin,cygwin.exe,$(TARGET))
++LIST_SMARGO_BIN := $(BINDIR)/list_smargo-$(VER)+$(SMOD_REV)-$(subst cygwin,cygwin.exe,$(TARGET))
+ 
+ # Build list_smargo-.... only when WITH_LIBUSB build is requested.
+ ifndef USE_LIBUSB
+@@ -518,7 +530,7 @@ all: submodules
+ 	@-mkdir -p $(OBJDIR)/cscrypt $(OBJDIR)/csctapi $(OBJDIR)/minilzo $(OBJDIR)/webif $(OBJDIR)/signing
+ 	@-printf "\
+ +-------------------------------------------------------------------------------\n\
+-| OSCam Ver.: $(VER) sha: $(GIT_SHA) target: $(TARGET)\n\
++| OSCam Ver.: $(VER) rev: $(SMOD_REV) sha: $(GIT_SHA) target: $(TARGET)\n\
+ | Build Date: $(BUILD_DATE)\n\
+ | Tools:\n\
+ |  CROSS    = $(CROSS_DIR)$(CROSS)\n\
+@@ -862,8 +874,8 @@ OSCam build system documentation\n\
+ \n\
+    OSCAM_BIN=text  - This variable controls how the oscam binary will be named.\n\
+                      Default OSCAM_BIN value is:\n\
+-                      'BINDIR/oscam-VER@$GIT_SHA-TARGET'\n\
+-                     Once the variables (BINDIR, VER, GIT_SHA and TARGET) are\n\
++                      'BINDIR/oscam-VER+SMOD_REV-TARGET'\n\
++                     Once the variables (BINDIR, VER, SMOD_REV and TARGET) are\n\
+                      replaced, the resulting filename can look like this:\n\
+                       'Distribution/oscam-1.20-unstable_svn7404-i486-slackware-linux-static'\n\
+                      For example you can run: 'make OSCAM_BIN=my-oscam'\n\
+diff --git a/config.h b/config.h
+index 4f23df749e7373b16a7739491ef64982bd89a8c2..7033257bba48a1f54d6fc86bab6900ce4212ba81 100644
+--- a/config.h
++++ b/config.h
+@@ -6,24 +6,24 @@
+ #define WEBIF 1
+ #define WEBIF_LIVELOG 1
+ #define WEBIF_JQUERY 1
++#define WITH_SSL 1
+ //#define WEBIF_WIKI 1
+ #define WITH_COMPRESS_WEBIF 1
+-//#define WITH_SSL 1
+ #if defined(__linux__) || defined(__CYGWIN__)
+ #define HAVE_DVBAPI 1
+ #define WITH_EXTENDED_CW 1
+ #endif
+ //#define WITH_NEUTRINO 1
+ #define READ_SDT_CHARSETS 1
+-//#define CS_ANTICASC 1
++#define CS_ANTICASC 1
+ #define WITH_DEBUG 1
+ #define WITH_LB 1
+-//#define CS_CACHEEX 1
++#define CS_CACHEEX 1
+ //#define CS_CACHEEX_AIO 1
+-//#define CW_CYCLE_CHECK 1
++#define CW_CYCLE_CHECK 1
+ //#define LCDSUPPORT 1
+ //#define LEDSUPPORT 1
+-//#define IPV6SUPPORT 1
++#define IPV6SUPPORT 1
+ //#define WITH_ARM_NEON 1
+ //#define WITH_SIGNING 1
+ #define MODULE_MONITOR 1
+@@ -36,12 +36,12 @@
+ #define MODULE_CCCAM 1
+ #define MODULE_CCCSHARE 1
+ #define MODULE_GBOX 1
+-//#define MODULE_RADEGAST 1
+-//#define MODULE_SERIAL 1
+-//#define MODULE_CONSTCW 1
+-//#define MODULE_PANDORA 1
+-//#define MODULE_GHTTP 1
+-//#define MODULE_SCAM 1
++#define MODULE_RADEGAST 1
++#define MODULE_SERIAL 1
++#define MODULE_CONSTCW 1
++#define MODULE_PANDORA 1
++#define MODULE_GHTTP 1
++#define MODULE_SCAM 1
+ //#define MODULE_STREAMRELAY 1
+ 
+ #define WITH_CARDREADER 1
+@@ -66,12 +66,12 @@
+ 
+ #define CARDREADER_PHOENIX 1
+ #define CARDREADER_INTERNAL 1
+-//#define CARDREADER_MP35 1
+-//#define CARDREADER_SC8IN1 1
+-//#define CARDREADER_SMARGO 1
+-//#define CARDREADER_DB2COM 1
+-//#define CARDREADER_STINGER 1
+-//#define CARDREADER_DRECAS 1
++#define CARDREADER_MP35 1
++#define CARDREADER_SC8IN1 1
++#define CARDREADER_SMARGO 1
++#define CARDREADER_DB2COM 1
++#define CARDREADER_STINGER 1
++#define CARDREADER_DRECAS 1
+ 
+ #ifdef WITH_PCSC
+ #define CARDREADER_PCSC 1
+@@ -96,11 +96,11 @@
+ #endif
+ 
+ #ifdef WITH_STAPI
+-//#define CARDREADER_STAPI 1
++#define CARDREADER_STAPI 1
+ #endif
+ 
+ #ifdef WITH_STAPI5
+-//#define CARDREADER_STAPI5 1
++#define CARDREADER_STAPI5 1
+ #endif
+ 
+ #ifdef READER_DRE
+diff --git a/config.sh b/config.sh
+index d19938136625f0f0f99ae7a873f9c82eeaef55d9..fc90c940e57814310de1926b19cc6694e3d199f6 100755
+--- a/config.sh
++++ b/config.sh
+@@ -24,11 +24,11 @@ CONFIG_WITH_LB=y
+ # CONFIG_CW_CYCLE_CHECK=n
+ # CONFIG_LCDSUPPORT=n
+ # CONFIG_LEDSUPPORT=n
+-# CONFIG_IPV6SUPPORT=n
+-# CONFIG_WITH_ARM_NEON=n
++CONFIG_IPV6SUPPORT=y
++CONFIG_WITH_ARM_NEON=y
+ # CONFIG_WITH_SIGNING=n
+ CONFIG_WITH_EMU=y
+-CONFIG_WITH_SOFTCAM=y
++# CONFIG_WITH_SOFTCAM=n
+ CONFIG_WITH_CARDLIST=y
+ # CONFIG_MODULE_CAMD33=n
+ CONFIG_MODULE_CAMD35=y
+@@ -968,8 +968,24 @@ do
+ 		fi
+ 		break
+ 	;;
++	'-r'|'--oscam-revision')
++		revision=$(echo $(git rev-list --count HEAD 2>/dev/null; git rev-list --max-count=1 HEAD 2>/dev/null | cut -c1-7) | sed -e "s| |+|g")
++		if [ -n "$revision" ]; then
++			revision="git+$revision+svn$(grep "^#define CS_VERSION" globals.h | cut -d\" -f2 | sed "s/.*-//")+emu$(grep EMU_VERSION module-emulator-osemu.h | awk '{ print $3 }')"
++		else
++			revision=$(svn info 2>/dev/null | grep Revision | cut -d ' ' -f 2)
++			if [ -n "$revision" ]; then
++				revision="git+$revision+UNKNOWN+svn$(grep "^#define CS_VERSION" globals.h | cut -d\" -f2 | sed "s/.*-//")+emu$(grep EMU_VERSION module-emulator-osemu.h | awk '{ print $3 }')"
++			else
++				revision="git+UNKNOWN+UNKNOWN+svn$(grep "^#define CS_VERSION" globals.h | cut -d\" -f2 | sed "s/.*-//")+emu$(grep EMU_VERSION module-emulator-osemu.h | awk '{ print $3 }')"
++			fi
++		fi
++		echo $revision
++		break
++	;;
+ 	'-c'|'--oscam-commit')
+-		sha=`git log 2>/dev/null | sed -n 1p | cut -d ' ' -f2 | cut -c1-8`
++		# oscam-smod: the commit that is built, also when it is a merge
++		sha=`git rev-parse HEAD 2>/dev/null | cut -c1-8`
+ 		echo $sha
+ 		break
+ 	;;
+diff --git a/globals.h b/globals.h
+index e9856c20757e29ad441429b9f68407b4781bf5b4..b9dc39bd81d2715415db416992d0b2023fae8ce8 100644
+--- a/globals.h
++++ b/globals.h
+@@ -368,26 +368,35 @@
+ /* ===========================
+  *			constants
+  * =========================== */
+-#define SCM_URL					"https://git.streamboard.info/common/oscam"
++#define SCM_URL					"https://github.com/Schimmelreiter-E2/oscam-smod"
+ #define WIKI_URL				"https://git.streamboard.info/common/oscam/-/wikis"
+-#define BOARD_URL				"https://board.streamboard.tv"
++#define BOARD_URL				"https://github.com/Schimmelreiter-E2/oscam-smod/issues"
+ #ifndef CS_VERSION
+ #define CS_VERSION				"2.26.12-12093"
+ #endif
+ #ifndef CS_GIT_COMMIT
+ #define CS_GIT_COMMIT			"a2b4c6d8"
+ #endif
++#ifndef CS_SVN_VERSION
++# define CS_SVN_VERSION			"test"
++#endif
+ #ifdef CS_CACHEEX
+ #ifdef CS_CACHEEX_AIO
+ #define CS_AIO_VERSION			CS_VERSION
+ #define CS_AIO_VERSION_LEN		32
+ #endif
+ #endif
++#ifndef CS_SMOD_VERSION
++#   define CS_SMOD_VERSION			"test"
++#endif
++#ifndef CS_SMOD_VERSION_HASH
++#   define CS_SMOD_VERSION_HASH		""
++#endif
+ #ifndef CS_TARGET
+-# define CS_TARGET				"unknown"
++# define CS_TARGET				"smod"
+ #endif
+ #ifndef CS_CONFDIR
+-#define CS_CONFDIR				"/usr/local/etc"
++#define CS_CONFDIR				"/etc/tuxbox/config"
+ #endif
+ #ifndef CS_LOGFILE
+ #define CS_LOGFILE				"/var/log/oscam.log"
+diff --git a/module-webif.c b/module-webif.c
+index 79c05e39bf509a2a495d1ca705b8feefae2143e6..915965967b91ea3ae878198dd93fc6abab3ce422 100644
+--- a/module-webif.c
++++ b/module-webif.c
+@@ -6913,7 +6913,7 @@ static char *send_oscam_status(struct templatevars * vars, struct uriparams * pa
+ 	tpl_addVar(vars, TPLADD, "DISPLAYREADERINFO", cfg.http_showreaderinfo ? "visible" : "hidden");
+ 	tpl_addVar(vars, TPLADD, "DISPLAYLOADINFO", cfg.http_showloadinfo ?"visible" : "hidden");
+ 	tpl_addVar(vars, TPLADD, "DISPLAYECMINFO", cfg.http_showecminfo ? "visible" : "hidden");
+-	tpl_addVar(vars, TPLADD, "DISPLAYECMINFO_READERS", cfg.http_showecminfo ? "visible" : "hidden");
++	tpl_addVar(vars, TPLADD, "DISPLAYECMINFO_READERS", cfg.http_showreaderinfo ? "visible" : "hidden");
+ 
+ 	if(!apicall && cfg.http_showcacheexinfo == 1 && config_enabled(CS_CACHEEX))
+ 	{
+@@ -10952,6 +10952,9 @@ static int32_t process_request(FILE * f, IN_ADDR_T in)
+ 			tpl_addVar(vars, TPLADD, "WIKIINTERNALVAR", "");
+ #endif
+ 			tpl_addVar(vars, TPLADD, "CS_VERSION", CS_VERSION);
++			tpl_addVar(vars, TPLADD, "CS_SVN_VERSION", CS_SVN_VERSION);
++			tpl_addVar(vars, TPLADD, "CS_SMOD_VERSION", CS_SMOD_VERSION);
++			tpl_addVar(vars, TPLADD, "CS_SMOD_VERSION_HASH", CS_SMOD_VERSION_HASH);
+ 			tpl_addVar(vars, TPLADD, "CS_GIT_COMMIT", CS_GIT_COMMIT);
+ 			tpl_addVar(vars, TPLADD, "CS_TARGET", CS_TARGET);
+ 			tpl_addVar(vars, TPLADD, "HTTPOSCAMLABEL", xml_encode(vars,cfg.http_oscam_label));
+diff --git a/oscam-chk.c b/oscam-chk.c
+index 2dedf17f620d0d7a43221994fb848b310926df80..9bfcf14266c32df70cd5c7ac64ac658a11aedfb9 100644
+--- a/oscam-chk.c
++++ b/oscam-chk.c
+@@ -806,6 +806,26 @@ uint8_t chk_has_fixed_fallback(ECM_REQUEST *er)
+ 
+ uint8_t chk_if_ignore_checksum(ECM_REQUEST *er, FTAB *disablecrc_only_for)
+ {
++	if(
++		(er->caid >> 8) == 0x0E
++		||
++		(er->caid == 0x0500 && ( er->prid == 0x030B00 || er->prid == 0x032830 || er->prid == 0x041950 || er->prid == 0x042800 || er->prid == 0x042820 || er->prid == 0x050F00 ))
++		||
++		(er->caid == 0x09C4 && er->prid == 0x000000)
++		||
++		(er->caid == 0x098C && er->prid == 0x000000)
++		||
++		(er->caid == 0x098D && er->prid == 0x000000)
++		||
++		(er->caid == 0x1811 && ( er->prid == 0x000000 || er->prid == 0x000007 || er->prid == 0x000107 || er->prid == 0x003311 || er->prid == 0x003315 || er->prid == 0x00331B || er->prid == 0x003341 || er->prid == 0x023311 ))
++		||
++		(er->caid == 0x1817 && ( er->prid == 0x000000 || er->prid == 0x00006A ))
++		||
++		(er->caid == 0x1818 && ( er->prid == 0x000000 || er->prid == 0x000007 || er->prid == 0x00006C ))
++		||
++		(er->caid == 0x1819 && ( er->prid == 0x000000 || er->prid == 0x000007 || er->prid == 0x00006D ))
++	) { return 1; }
++
+ 	if(!disablecrc_only_for->nfilts) { return 0; }
+ 
+ 	int32_t i, k;
+diff --git a/oscam-config-global.c b/oscam-config-global.c
+index aa6e8e56a7a8868202ec9037a0eaf523a21da465..a13309d5f377f9c542e61a8f1cf39be2ee3e8e93 100644
+--- a/oscam-config-global.c
++++ b/oscam-config-global.c
+@@ -14,7 +14,7 @@
+ #define cs_conf "oscam.conf"
+ 
+ #define DEFAULT_HTTP_PORT 8888
+-#define DEFAULT_HTTP_ALLOW "127.0.0.1,192.168.0.0-192.168.255.255,10.0.0.0-10.255.255.255,172.16.0.0-172.31.255.255,::1"
++#define DEFAULT_HTTP_ALLOW "127.0.0.1,0.0.0.0-255.255.255.255,::1,fe80::-fe80::ffff:ffff:ffff:ffff,fd00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff,2000::-3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
+ #define DEFAULT_HTTP_MAX_REQUEST_SIZE 102400
+ #define MIN_HTTP_MAX_REQUEST_SIZE 1024
+ 
+@@ -487,24 +487,24 @@ static const struct config_list global_opts[] =
+ 	DEF_OPT_FUNC("bindwait"                        , OFS(bindwait)                      , bindwait_fn),
+ 	DEF_OPT_FUNC("netprio"                         , OFS(netprio)                       , netprio_fn),
+ 	DEF_OPT_INT32("sleep"                          , OFS(tosleep)                       , 0),
+-	DEF_OPT_INT32("unlockparental"                 , OFS(ulparent)                      , 0),
++	DEF_OPT_INT32("unlockparental"                 , OFS(ulparent)                      , 1),
+ 	DEF_OPT_FUNC("nice"                            , OFS(nice)                          , nice_fn),
+ 	DEF_OPT_INT32("maxlogsize"                     , OFS(max_log_size)                  , 10),
+ 	DEF_OPT_INT8("waitforcards"                    , OFS(waitforcards)                  , 1),
+ 	DEF_OPT_INT32("waitforcards_extra_delay"       , OFS(waitforcards_extra_delay)      , 500),
+-	DEF_OPT_INT8("preferlocalcards"                , OFS(preferlocalcards)              , 0),
++	DEF_OPT_INT8("preferlocalcards"                , OFS(preferlocalcards)              , 1),
+ 	DEF_OPT_INT32("readerrestartseconds"           , OFS(reader_restart_seconds)        , 5),
+ 	DEF_OPT_INT8("dropdups"                        , OFS(dropdups)                      , 0),
+-	DEF_OPT_INT8("reload_useraccounts"             , OFS(reload_useraccounts)           , 0),
+-	DEF_OPT_INT8("reload_readers"                  , OFS(reload_readers)                , 0),
+-	DEF_OPT_INT8("reload_provid"                   , OFS(reload_provid)                 , 0),
+-	DEF_OPT_INT8("reload_services_ids"             , OFS(reload_services_ids)           , 0),
+-	DEF_OPT_INT8("reload_tier_ids"                 , OFS(reload_tier_ids)               , 0),
+-	DEF_OPT_INT8("reload_fakecws"                  , OFS(reload_fakecws)                , 0),
+-	DEF_OPT_INT8("reload_ac_stat"                  , OFS(reload_ac_stat)                , 0),
+-	DEF_OPT_INT8("reload_log"                      , OFS(reload_log)                    , 0),
+-	DEF_OPT_INT8("block_same_ip"                   , OFS(block_same_ip)                 , 1),
+-	DEF_OPT_INT8("block_same_name"                 , OFS(block_same_name)               , 1),
++	DEF_OPT_INT8("reload_useraccounts"             , OFS(reload_useraccounts)           , 1),
++	DEF_OPT_INT8("reload_readers"                  , OFS(reload_readers)                , 1),
++	DEF_OPT_INT8("reload_provid"                   , OFS(reload_provid)                 , 1),
++	DEF_OPT_INT8("reload_services_ids"             , OFS(reload_services_ids)           , 1),
++	DEF_OPT_INT8("reload_tier_ids"                 , OFS(reload_tier_ids)               , 1),
++	DEF_OPT_INT8("reload_fakecws"                  , OFS(reload_fakecws)                , 1),
++	DEF_OPT_INT8("reload_ac_stat"                  , OFS(reload_ac_stat)                , 1),
++	DEF_OPT_INT8("reload_log"                      , OFS(reload_log)                    , 1),
++	DEF_OPT_INT8("block_same_ip"                   , OFS(block_same_ip)                 , 0),
++	DEF_OPT_INT8("block_same_name"                 , OFS(block_same_name)               , 0),
+ 	DEF_OPT_STR("usrfile"                          , OFS(usrfile)                       , NULL),
+ 	DEF_OPT_STR("mailfile"                         , OFS(mailfile)                      , NULL),
+ 	DEF_OPT_STR("cwlogdir"                         , OFS(cwlogdir)                      , NULL),
+@@ -712,14 +712,14 @@ static const struct config_list webif_opts[] =
+ 	DEF_OPT_FUNC("httpmaxrequestsize"       , OFS(http_max_request_size)    , httpmaxrequestsize_fn),
+ 	DEF_OPT_INT32("httppollrefresh"         , OFS(poll_refresh)             , 60),
+ 	DEF_OPT_INT8("httphideidleclients"      , OFS(http_hide_idle_clients)   , 1),
+-	DEF_OPT_STR("httphidetype"              , OFS(http_hide_type)           , NULL),
++	DEF_OPT_STR("httphidetype"              , OFS(http_hide_type)           , "sh"),
+ 	DEF_OPT_INT8("httpshowpicons"           , OFS(http_showpicons)          , 0),
+ 	DEF_OPT_INT8("httppiconsize"            , OFS(http_picon_size)          , 0),
+ 	DEF_OPT_INT8("httpshowmeminfo"          , OFS(http_showmeminfo)         , 0),
+ 	DEF_OPT_INT8("httpshowuserinfo"         , OFS(http_showuserinfo)        , 0),
+ 	DEF_OPT_INT8("httpshowreaderinfo"       , OFS(http_showreaderinfo)      , 0),
+ 	DEF_OPT_INT8("httpshowcacheexinfo"      , OFS(http_showcacheexinfo)     , 0),
+-	DEF_OPT_INT8("httpshowecminfo"          , OFS(http_showecminfo)         , 0),
++	DEF_OPT_INT8("httpshowecminfo"          , OFS(http_showecminfo)         , 1),
+ 	DEF_OPT_INT8("httpshowloadinfo"         , OFS(http_showloadinfo)        , 0),
+ 	DEF_OPT_FUNC("httpallowed"              , OFS(http_allowed)             , iprange_fn, .free_value = iprange_free_fn),
+ 	DEF_OPT_INT8("httpreadonly"             , OFS(http_readonly)            , 0),
+@@ -1493,7 +1493,7 @@ static const struct config_list dvbapi_opts[] =
+ {
+ 	DEF_OPT_SAVE_FUNC(dvbapi_should_save_fn),
+ 	DEF_OPT_INT8("enabled"        , OFS(dvbapi_enabled)        , 0),
+-	DEF_OPT_INT8("au"             , OFS(dvbapi_au)             , 0),
++	DEF_OPT_INT8("au"             , OFS(dvbapi_au)             , 1),
+ 	DEF_OPT_INT8("pmt_mode"       , OFS(dvbapi_pmtmode)        , 0),
+ 	DEF_OPT_INT8("request_mode"   , OFS(dvbapi_requestmode)    , 0),
+ 	DEF_OPT_INT32("listen_port"   , OFS(dvbapi_listenport)     , 0),
+@@ -1501,7 +1501,7 @@ static const struct config_list dvbapi_opts[] =
+ 	DEF_OPT_INT32("delayer"       , OFS(dvbapi_delayer)        , 0),
+ 	DEF_OPT_INT8("ecminfo_file"   , OFS(dvbapi_ecminfo_file)   , 1),
+ 	DEF_OPT_INT8("ecminfo_type"   , OFS(dvbapi_ecminfo_type)   , 0),
+-	DEF_OPT_STR("user"            , OFS(dvbapi_usr)            , NULL),
++	DEF_OPT_STR("user"            , OFS(dvbapi_usr)            , "dvbapi"),
+ 	DEF_OPT_INT8("read_sdt"       , OFS(dvbapi_read_sdt)       , 0),
+ 	DEF_OPT_INT8("write_sdt_prov" , OFS(dvbapi_write_sdt_prov) , 0),
+ #ifdef WITH_EXTENDED_CW
+@@ -1636,7 +1636,7 @@ int32_t init_config(void)
+ 		}
+ #endif
+ 		NULLFREE(cfg.logfile);
+-		cfg.logtostdout = 1;
++		cfg.logtostdout = 0;
+ #ifdef HAVE_DVBAPI
+ 		cfg.dvbapi_enabled = 1;
+ #endif
+diff --git a/webif/status/status.html b/webif/status/status.html
+index adcc5d64c5f61e24881101d9095e3821e4bf7849..df0f9b9043053a0ef5ad2be9f54b776822366908 100644
+--- a/webif/status/status.html
++++ b/webif/status/status.html
+@@ -19,7 +19,8 @@
+ </div>
+ <DIV ID="subnav">
+ 	<UL ID="nav">
+-		<LI><B>##HTTPOSCAMLABEL## ##CS_VERSION##</B></LI>
++		<LI CLASS="configmenu"><A HREF="https://github.com/Schimmelreiter-E2/oscam-smod/commits/##CS_SMOD_VERSION_HASH##" TARGET="_blank"><B>##HTTPOSCAMLABEL## ##CS_VERSION## ##CS_SMOD_VERSION##</B></A></LI>
++		<LI CLASS="configmenu"><A HREF="https://git.streamboard.info/common/oscam/-/tags/##CS_SVN_VERSION##" TARGET="_blank">(oscam-master r##CS_SVN_VERSION##)</A></LI>
+ 		<LI CLASS="configmenu"><A HREF="##SCM_URL##/commit/##CS_GIT_COMMIT##" TARGET="_blank">Commit</A></LI>
+ 		<LI CLASS="configmenu"><A HREF="##SCM_URL##/commits/master" TARGET="_blank">Timeline</A></LI>
+ 		<LI CLASS="configmenu"><A HREF="#statusfooter">Status</A></LI>

@@ -1,0 +1,478 @@
+Subject: client: check hostname and httpdyndns against all addresses of the name
+
+The account option "hostname" and httpdyndns compared the address of
+the peer with one address of the name: the one the resolver function
+picked and, for "hostname" in builds with IPV6SUPPORT, one IPv4 address
+as a second try. A client whose host name has several IPv4 addresses
+(e.g. two lines) or several IPv6 addresses was rejected with "invalid
+ip" whenever it came from another one, e.g. after it failed over to its
+second line.
+
+Both checks now accept every address of the name.
+
+In addition, the addresses of a name are remembered. If a later lookup
+fails (name server down, no connection), the last known addresses are
+used instead of rejecting the peer:
+
+- hostname: as long as the account still has a connected client, and
+  for one hour (RESOLVE_KEEP_SECONDS) after they were resolved or after
+  the last client of the account disconnected. A short outage of the
+  name resolution must not lock out a client that was connected just
+  before.
+- httpdyndns: for one hour after they were resolved.
+- readers: without limit. Builds with IPV6SUPPORT always kept the
+  address in this case; builds without it dropped it (ip=0.0.0.0) and
+  did not even try to connect.
+
+The log line of a failed lookup says whether the last known result was
+used or was too old.
+
+cs_resolve_rr() takes flags instead of two bools now (RESOLVE_NEXT,
+RESOLVE_IPV4ONLY, RESOLVE_KEEP); cs_resolve_used() marks the addresses
+of a name as in use. cs_resolve_v4() has no callers left and is removed.
+---
+ module-webif.c |   3 +-
+ oscam-client.c |  51 +++++++++--------
+ oscam-net.c    | 230 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++------------------
+ oscam-net.h    |   9 +--
+ oscam-reader.c |   4 +-
+ 5 files changed, 213 insertions(+), 84 deletions(-)
+
+diff --git a/module-webif.c b/module-webif.c
+index fee0049760d8f085fc4ace82869125f18dd83fff..8845fd73de73f2dccdda8ee8c88bf44e923f295c 100644
+--- a/module-webif.c
++++ b/module-webif.c
+@@ -10121,7 +10121,8 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+ 	{
+ 		if(hosts[i][0])
+ 		{
+-			cs_resolve(hosts[i], &resolved[i], NULL, NULL);
++			// a name can have several addresses: take the one the request comes from if it is among them
++			cs_resolve_rr(hosts[i], &addr, 0, &resolved[i], NULL, NULL);
+ 			cs_log_dbg(D_TRACE, "WebIf: httpdyndns [%d] resolved %s to %s ", i, hosts[i], cs_inet_ntoa(resolved[i]));
+ 		}
+ 	}
+diff --git a/oscam-client.c b/oscam-client.c
+index b15d89c560c93f08218138207c75ad791eb4bc2d..1b1d0a1dc56721f1a6566b88554bc6030d2a0429 100644
+--- a/oscam-client.c
++++ b/oscam-client.c
+@@ -201,30 +201,32 @@ static void cs_fake_client(struct s_client *client, char *usr, int32_t uniq, IN_
+ 	cs_writeunlock(__func__, &fakeuser_lock);
+ }
+ 
++/* Tells if the account has a client that is still connected, apart from client itself. */
++static bool cs_account_connected(struct s_auth *account, struct s_client *client)
++{
++	struct s_client *cl;
++	bool connected = false;
++	cs_readlock(__func__, &clientlist_lock);
++	for(cl = first_client->next; cl && !connected; cl = cl->next)
++		{ connected = (cl != client && cl->typ == 'c' && cl->pcrc && cl->account == account && !cl->kill); }
++	cs_readunlock(__func__, &clientlist_lock);
++	return connected;
++}
++
+ /* Resolves the ip of the hostname of the specified account and saves it in account->dynip.
+-   If the hostname is not configured, the ip is set to 0. */
+-static void cs_user_resolve(struct s_auth *account
+-#ifdef IPV6SUPPORT
+-, uint8_t ipv4force
+-#endif
+-)
++   A hostname can have several addresses: if the ip of client is one of them, that one is
++   saved, otherwise the first one.
++   If the hostname can't be resolved, its last known addresses are used: without age limit
++   while the account still has a connected client, otherwise for a limited time after they
++   were resolved or its last client disconnected (see free_client). A short outage of the
++   name resolution must not lock out a client that was connected just before. */
++static void cs_user_resolve(struct s_auth *account, struct s_client *client)
+ {
+ 	if(account->dyndns)
+ 	{
+ 		IN_ADDR_T lastip;
+ 		IP_ASSIGN(lastip, account->dynip);
+-#ifdef IPV6SUPPORT
+-		if (ipv4force)
+-		{
+-			cs_resolve_v4(account->dyndns, &account->dynip, NULL, NULL);
+-		}
+-		else
+-		{
+-#endif
+-			cs_resolve(account->dyndns, &account->dynip, NULL, NULL);
+-#ifdef IPV6SUPPORT
+-		}
+-#endif
++		cs_resolve_rr(account->dyndns, &client->ip, cs_account_connected(account, client) ? RESOLVE_KEEP : 0, &account->dynip, NULL, NULL);
+ 		if(!IP_EQUAL(lastip, account->dynip))
+ 		{
+ 			cs_log("%s: resolved ip=%s", account->dyndns, cs_inet_ntoa(account->dynip));
+@@ -439,14 +441,7 @@ int32_t cs_auth_client(struct s_client *client, struct s_auth *account, const ch
+ 			if(IP_ISSET(client->ip) && account->dyndns)
+ 			{
+ 				if(!IP_EQUAL(client->ip, account->dynip))
+-#ifndef IPV6SUPPORT
+-					{ cs_user_resolve(account); }
+-#else
+-					{ cs_user_resolve(account, 0); }
+-				// fallback to ipv4 if ipv6 not matching
+-				if (!IP_EQUAL(client->ip, account->dynip))
+-					{ cs_user_resolve(account, 1); }
+-#endif
++					{ cs_user_resolve(account, client); }
+ 				if(!IP_EQUAL(client->ip, account->dynip))
+ 				{
+ 					cs_add_violation(client, account->usr);
+@@ -783,6 +778,10 @@ void free_client(struct s_client *cl)
+ 
+ 	struct s_reader *rdr = cl->reader;
+ 
++	// The hostname of the account was in use by a logged in client until now (pcrc is set at login)
++	if(cl->typ == 'c' && cl->pcrc && cl->account && cl->account->dyndns)
++		{ cs_resolve_used(cl->account->dyndns); }
++
+ 	// Remove client from client list. kill_thread also removes this client, so here just if client exits itself...
+ 	struct s_client *prev, *cl2;
+ 	cs_writelock(__func__, &clientlist_lock);
+diff --git a/oscam-net.c b/oscam-net.c
+index ddf72d56498c29d92c9adf7ca53c4aa8b4f510e0..986820301f9d34139be6be1d20315df7b6ae6354 100644
+--- a/oscam-net.c
++++ b/oscam-net.c
+@@ -158,13 +158,6 @@ void cs_resolve(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, sock
+ #endif
+ }
+ 
+-#ifdef IPV6SUPPORT
+-void cs_resolve_v4(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len)
+-{
+-	cs_getIPv6fromHost(hostname, ip, sock, sa_len, 1);
+-}
+-#endif
+-
+ #ifdef IPV6SUPPORT
+ int32_t cs_in6addr_equal(struct in6_addr *a1, struct in6_addr *a2)
+ {
+@@ -283,110 +276,243 @@ uint32_t cs_getIPfromHost(const char *hostname)
+ #ifdef IPV6SUPPORT
+ void cs_getIPv6fromHost(const char *hostname, struct in6_addr *addr, struct sockaddr_storage *sa, socklen_t *sa_len, uint8_t forceV4)
+ {
+-	cs_resolve_rr(hostname, NULL, false, forceV4, addr, sa, sa_len);
++	cs_resolve_rr(hostname, NULL, RESOLVE_KEEP | (forceV4 ? RESOLVE_IPV4ONLY : 0), addr, sa, sa_len);
+ }
+ #endif
+ 
+-static void cs_addrinfo_ip(struct addrinfo *ai, IN_ADDR_T *ip)
++#define RESOLVE_MAX_ADDR 16   // addresses used per host name
++#define RESOLVE_CACHE_SIZE 32 // host names whose last known addresses are remembered
++#ifndef RESOLVE_KEEP_SECONDS
++#define RESOLVE_KEEP_SECONDS 3600 // how long the last known addresses stay valid after they were resolved or in use
++#endif
++
++struct resolved_addr
+ {
++	IN_ADDR_T ip; // with IPv6 support, IPv4 addresses are stored v4-mapped
+ #ifdef IPV6SUPPORT
+-	if(ai->ai_family == AF_INET)
+-		{ cs_in6addr_ipv4map(ip, ((struct sockaddr_in *)(ai->ai_addr))->sin_addr.s_addr); }
+-	else
+-		{ IP_ASSIGN(*ip, SIN_GET_ADDR(*ai->ai_addr)); }
++	uint32_t scope_id;
++#endif
++};
++
++struct resolved_host
++{
++	char name[128];
++	time_t used; // when the addresses were resolved or in use last, see cs_resolve_used()
++	int32_t n;
++	struct resolved_addr addr[RESOLVE_MAX_ADDR];
++};
++
++static struct resolved_host resolve_cache[RESOLVE_CACHE_SIZE];
++static int32_t resolve_cache_next;
++static pthread_mutex_t resolve_cache_lock = PTHREAD_MUTEX_INITIALIZER;
++
++static bool resolved_is_ipv4(struct resolved_addr *a)
++{
++#ifdef IPV6SUPPORT
++	return IN6_IS_ADDR_V4MAPPED(&a->ip);
+ #else
+-	*ip = ((struct sockaddr_in *)(ai->ai_addr))->sin_addr.s_addr;
++	(void)a;
++	return true;
+ #endif
+ }
+ 
+ // Order of the addresses of a host name: IPv6 first, then IPv4, each sorted by address
+-static int32_t cs_addrinfo_cmp(struct addrinfo *a, struct addrinfo *b)
++static int32_t resolved_cmp(struct resolved_addr *a, struct resolved_addr *b)
+ {
+-	if(a->ai_family != b->ai_family)
+-		{ return (a->ai_family == AF_INET6) ? -1 : 1; }
++	if(resolved_is_ipv4(a) != resolved_is_ipv4(b))
++		{ return resolved_is_ipv4(a) ? 1 : -1; }
++
++	return memcmp(&a->ip, &b->ip, sizeof(a->ip));
++}
+ 
+-	if(a->ai_family == AF_INET6)
+-		{ return memcmp(&((struct sockaddr_in6 *)(a->ai_addr))->sin6_addr, &((struct sockaddr_in6 *)(b->ai_addr))->sin6_addr, sizeof(struct in6_addr)); }
++// Returns the remembered addresses of hostname, call with resolve_cache_lock held
++static struct resolved_host *resolved_find(const char *hostname)
++{
++	int32_t i;
++	for(i = 0; i < RESOLVE_CACHE_SIZE; i++)
++	{
++		if(resolve_cache[i].n && streq(resolve_cache[i].name, hostname))
++			{ return &resolve_cache[i]; }
++	}
++	return NULL;
++}
+ 
+-	return memcmp(&((struct sockaddr_in *)(a->ai_addr))->sin_addr, &((struct sockaddr_in *)(b->ai_addr))->sin_addr, sizeof(struct in_addr));
++/*
++ * The last known addresses of hostname are in use right now, e.g. by a client that is
++ * connected from one of them. They stay valid for RESOLVE_KEEP_SECONDS from now on.
++ */
++void cs_resolve_used(const char *hostname)
++{
++	SAFE_MUTEX_LOCK(&resolve_cache_lock);
++	struct resolved_host *host = resolved_find(hostname);
++	if(host)
++		{ host->used = time(NULL); }
++	SAFE_MUTEX_UNLOCK(&resolve_cache_lock);
+ }
+ 
+ /*
+- * Resolves hostname and returns one of its addresses in ip (and in sa/sa_len if given).
+- * A host name can have several addresses. They are used in a fixed order, whatever order
+- * the resolver returns them in: IPv6 first, then IPv4, each sorted by address.
+- *   cur is NULL or not (or no longer) an address of the host: the first address is returned
+- *   cur is an address of the host: this address is returned again or, if next is set,
+- *                                  the address following it (round robin)
+- * ipv4only limits the addresses to IPv4.
+- * Returns the position (1 = first) of the returned address or 0 if hostname can't be
+- * resolved. ip, sa and sa_len are left untouched in that case.
++ * Fills list with the addresses of hostname in a fixed order, whatever order the resolver
++ * returns them in: IPv6 first, then IPv4, each sorted by address.
++ * If the name can't be resolved, the addresses it had when it could be resolved last are
++ * used, as long as they were resolved or in use within the last RESOLVE_KEEP_SECONDS.
++ * With keep set, they are used however old they are.
++ * Returns the number of addresses.
+  */
+-int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, bool next, bool ipv4only, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len)
++static int32_t cs_resolve_all(const char *hostname, struct resolved_addr *list, bool keep)
+ {
+-	struct addrinfo hints, *res = NULL, *ai, *list[16];
+-	int32_t i, n = 0, pos = 0;
+-	IN_ADDR_T addr;
++	struct addrinfo hints, *res = NULL, *ai;
++	struct resolved_host *host;
++	struct resolved_addr addr;
++	const char *note = "";
++	int32_t i, n = 0;
+ 
+ 	memset(&hints, 0, sizeof(hints));
+ 	hints.ai_socktype = SOCK_STREAM;
+ 	hints.ai_protocol = IPPROTO_TCP;
+ #ifdef IPV6SUPPORT
+-	hints.ai_family = ipv4only ? AF_INET : AF_UNSPEC;
++	hints.ai_family = AF_UNSPEC;
+ #else
+ 	hints.ai_family = AF_INET;
+-	(void)ipv4only;
+ #endif
+ 
+ 	int32_t err = getaddrinfo(hostname, NULL, &hints, &res);
+ 	if(err != 0)
+ 		{ res = NULL; }
+ 
+-	for(ai = res; ai && n < (int32_t)(sizeof(list) / sizeof(list[0])); ai = ai->ai_next)
++	for(ai = res; ai && n < RESOLVE_MAX_ADDR; ai = ai->ai_next)
+ 	{
+-		if(!ai->ai_addr || (ai->ai_family != AF_INET6 && ai->ai_family != AF_INET))
++		if(!ai->ai_addr)
++			{ continue; }
++
++		memset(&addr, 0, sizeof(addr));
++		if(ai->ai_family == AF_INET)
++		{
++#ifdef IPV6SUPPORT
++			cs_in6addr_ipv4map(&addr.ip, ((struct sockaddr_in *)(ai->ai_addr))->sin_addr.s_addr);
++#else
++			addr.ip = ((struct sockaddr_in *)(ai->ai_addr))->sin_addr.s_addr;
++#endif
++		}
++#ifdef IPV6SUPPORT
++		else if(ai->ai_family == AF_INET6)
++		{
++			IP_ASSIGN(addr.ip, SIN_GET_ADDR(*ai->ai_addr));
++			addr.scope_id = ((struct sockaddr_in6 *)(ai->ai_addr))->sin6_scope_id;
++		}
++#endif
++		else
+ 			{ continue; }
+ 
+-		for(i = 0; i < n && cs_addrinfo_cmp(ai, list[i]) > 0; i++) { } // sorted insert
++		for(i = 0; i < n && resolved_cmp(&addr, &list[i]) > 0; i++) { } // sorted insert
+ 
+-		if(i < n && cs_addrinfo_cmp(ai, list[i]) == 0)
++		if(i < n && resolved_cmp(&addr, &list[i]) == 0)
+ 			{ continue; } // already in the list
+ 
+ 		memmove(&list[i + 1], &list[i], (n - i) * sizeof(list[0]));
+-		list[i] = ai;
++		list[i] = addr;
+ 		n++;
+ 	}
+ 
+-	if(!n)
++	if(res)
++		{ freeaddrinfo(res); }
++
++	SAFE_MUTEX_LOCK(&resolve_cache_lock);
++	host = resolved_find(hostname);
++	if(n && cs_strlen(hostname) < sizeof(host->name)) // remember the addresses
+ 	{
+-		cs_log("can't resolve %s, error: %s", hostname, err ? gai_strerror(err) : "unknown");
+-		if(res)
+-			{ freeaddrinfo(res); }
+-		return 0;
++		if(!host)
++		{
++			host = &resolve_cache[resolve_cache_next];
++			resolve_cache_next = (resolve_cache_next + 1) % RESOLVE_CACHE_SIZE;
++			cs_strncpy(host->name, hostname, sizeof(host->name));
++		}
++		host->n = n;
++		host->used = time(NULL);
++		memcpy(host->addr, list, n * sizeof(list[0]));
++	}
++	else if(!n && host && (keep || llabs(time(NULL) - host->used) <= RESOLVE_KEEP_SECONDS))
++	{
++		n = host->n; // use the last known addresses
++		memcpy(list, host->addr, n * sizeof(list[0]));
++		note = " - using the last known result";
++	}
++	else if(!n && host)
++		{ note = " - the last known result is too old"; }
++	SAFE_MUTEX_UNLOCK(&resolve_cache_lock);
++
++	if(err != 0 || !n)
++		{ cs_log("can't resolve %s, error: %s%s", hostname, err ? gai_strerror(err) : "unknown", note); }
++
++	return n;
++}
++
++/*
++ * Resolves hostname and returns one of its addresses in ip (and in sa/sa_len if given).
++ * A host name can have several addresses, see cs_resolve_all() for their order:
++ *   cur is NULL or not (or no longer) an address of the host: the first address is returned
++ *   cur is an address of the host: this address is returned again or, with RESOLVE_NEXT,
++ *                                  the address following it (round robin)
++ * flags: RESOLVE_NEXT, RESOLVE_IPV4ONLY (limits the addresses to IPv4) and RESOLVE_KEEP
++ *        (no age limit for the last known addresses if the name can't be resolved)
++ * Returns the position (1 = first) of the returned address or 0 if hostname can't be
++ * resolved and there are no last known addresses to use instead. ip, sa and sa_len are
++ * left untouched in that case.
++ */
++int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, int32_t flags, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len)
++{
++	struct resolved_addr list[RESOLVE_MAX_ADDR];
++	int32_t i, n, pos = 0;
++
++	n = cs_resolve_all(hostname, list, flags & RESOLVE_KEEP);
++
++	if(flags & RESOLVE_IPV4ONLY) // IPv4 addresses are at the end of the list
++	{
++		for(i = 0; i < n && !resolved_is_ipv4(&list[i]); i++) { }
++		n -= i;
++		memmove(&list[0], &list[i], n * sizeof(list[0]));
+ 	}
+ 
++	if(!n)
++		{ return 0; }
++
+ 	for(i = 0; cur && i < n; i++)
+ 	{
+-		cs_addrinfo_ip(list[i], &addr);
+-		if(IP_EQUAL(addr, *cur))
++		if(IP_EQUAL(list[i].ip, *cur))
+ 		{
+-			pos = next ? (i + 1) % n : i;
++			pos = (flags & RESOLVE_NEXT) ? (i + 1) % n : i;
+ 			break;
+ 		}
+ 	}
+ 
+-	cs_addrinfo_ip(list[pos], ip);
++	IP_ASSIGN(*ip, list[pos].ip);
+ #ifdef IPV6SUPPORT
++	struct sockaddr_storage ss;
++	socklen_t len;
++	memset(&ss, 0, sizeof(ss));
++	if(resolved_is_ipv4(&list[pos]))
++	{
++		struct sockaddr_in *sin = (struct sockaddr_in *)&ss;
++		sin->sin_family = AF_INET;
++		memcpy(&sin->sin_addr, &list[pos].ip.s6_addr[12], sizeof(sin->sin_addr));
++		len = sizeof(*sin);
++	}
++	else
++	{
++		struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&ss;
++		sin6->sin6_family = AF_INET6;
++		sin6->sin6_addr = list[pos].ip;
++		sin6->sin6_scope_id = list[pos].scope_id;
++		len = sizeof(*sin6);
++	}
+ 	if(sa)
+-		{ memcpy(sa, list[pos]->ai_addr, list[pos]->ai_addrlen); }
++		{ memcpy(sa, &ss, len); }
+ 	if(sa_len)
+-		{ *sa_len = list[pos]->ai_addrlen; }
++		{ *sa_len = len; }
+ #else
+ 	if(sa_len)
+ 		{ *sa_len = sizeof(*sa); }
+ #endif
+ 
+-	freeaddrinfo(res);
+ 	return pos + 1;
+ }
+ 
+diff --git a/oscam-net.h b/oscam-net.h
+index a8c682a4d2920582183766b5ec4b6c5d604033a5..3714fc204a6fc9ec8a4417e4d37c522353b0f982 100644
+--- a/oscam-net.h
++++ b/oscam-net.h
+@@ -29,10 +29,11 @@ void cs_inet_ntoa_init(void);
+ char *cs_inet_ntoa(IN_ADDR_T addr);
+ void cs_inet_addr(char *txt, IN_ADDR_T *out);
+ void cs_resolve(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
+-int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, bool next, bool ipv4only, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len);
+-#ifdef IPV6SUPPORT
+-void cs_resolve_v4(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
+-#endif
++#define RESOLVE_NEXT     1 // return the address following the current one
++#define RESOLVE_IPV4ONLY 2 // use the IPv4 addresses of the name only
++#define RESOLVE_KEEP     4 // if the name can't be resolved, use its last known addresses however old they are
++int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, int32_t flags, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len);
++void cs_resolve_used(const char *hostname);
+ IN_ADDR_T get_null_ip(void);
+ void set_null_ip(IN_ADDR_T *ip);
+ void set_localhost_ip(IN_ADDR_T *ip);
+diff --git a/oscam-reader.c b/oscam-reader.c
+index 86031188b43e7309f37a1786b3890d50a175442e..60454aff227fb44c8c940270b3dbfb3d5d0f7de9 100644
+--- a/oscam-reader.c
++++ b/oscam-reader.c
+@@ -783,7 +783,9 @@ static int32_t host_resolve(struct s_reader *rdr, int32_t mode)
+ 	if(mode == ADDR_NEXT)
+ 		{ rdr->addr_failed = time(NULL); }
+ 
+-	int32_t pos = cs_resolve_rr(rdr->device, (mode == ADDR_FIRST) ? NULL : &cl->ip, mode == ADDR_NEXT, rdr->ipv4force, &cl->ip, &cl->udp_sa, &cl->udp_sa_len);
++	// a reader keeps using the last known addresses of its server for as long as the name can't be resolved
++	int32_t flags = RESOLVE_KEEP | (mode == ADDR_NEXT ? RESOLVE_NEXT : 0) | (rdr->ipv4force ? RESOLVE_IPV4ONLY : 0);
++	int32_t pos = cs_resolve_rr(rdr->device, (mode == ADDR_FIRST) ? NULL : &cl->ip, flags, &cl->ip, &cl->udp_sa, &cl->udp_sa_len);
+ #ifndef IPV6SUPPORT
+ 	if(!pos)
+ 		{ set_null_ip(&cl->ip); }
