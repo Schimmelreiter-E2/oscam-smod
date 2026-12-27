@@ -39,7 +39,7 @@ of a name as in use. cs_resolve_v4() has no callers left and is removed.
  5 files changed, 213 insertions(+), 84 deletions(-)
 
 diff --git a/module-webif.c b/module-webif.c
-index fee0049760d8f085fc4ace82869125f18dd83fff..8845fd73de73f2dccdda8ee8c88bf44e923f295c 100644
+index 02b499b0a623b805417f8a8a797f12ff54dec406..bf101839b02b27f0540c2552e8e971ceca6da2d6 100644
 --- a/module-webif.c
 +++ b/module-webif.c
 @@ -10121,7 +10121,8 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
@@ -135,7 +135,7 @@ index b15d89c560c93f08218138207c75ad791eb4bc2d..1b1d0a1dc56721f1a6566b88554bc603
  	struct s_client *prev, *cl2;
  	cs_writelock(__func__, &clientlist_lock);
 diff --git a/oscam-net.c b/oscam-net.c
-index ddf72d56498c29d92c9adf7ca53c4aa8b4f510e0..986820301f9d34139be6be1d20315df7b6ae6354 100644
+index fbfd45c407a4d1965873ff5cd6f0f7e2bb089ae4..02a1ac7acbe13c63af06873d93a003abb30f75e6 100644
 --- a/oscam-net.c
 +++ b/oscam-net.c
 @@ -158,13 +158,6 @@ void cs_resolve(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, sock
@@ -442,7 +442,7 @@ index ddf72d56498c29d92c9adf7ca53c4aa8b4f510e0..986820301f9d34139be6be1d20315df7
  }
  
 diff --git a/oscam-net.h b/oscam-net.h
-index a8c682a4d2920582183766b5ec4b6c5d604033a5..3714fc204a6fc9ec8a4417e4d37c522353b0f982 100644
+index 93eb6a0198eb8371139f2669ebcd461034798e8c..b682bbbf25f917f6661de97b738e3ebaeee3d4fa 100644
 --- a/oscam-net.h
 +++ b/oscam-net.h
 @@ -29,10 +29,11 @@ void cs_inet_ntoa_init(void);

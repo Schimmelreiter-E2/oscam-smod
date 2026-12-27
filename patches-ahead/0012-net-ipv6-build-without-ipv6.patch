@@ -22,15 +22,15 @@ v4-mapped address oscam works with. They are used at the places above,
 and names are only resolved to IPv4 addresses where IPv6 can't be used.
 Where there is IPv6, nothing changes.
 ---
- module-dvbapi.c      | 10 +++-----
- module-streamrelay.c | 56 +++++++++++------------------------------
- oscam-log.c          | 14 +++--------
- oscam-net.c          | 98 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++------
- oscam-net.h          |  6 +++++
- 5 files changed, 120 insertions(+), 64 deletions(-)
+ module-dvbapi.c      | 10 ++++------
+ module-streamrelay.c | 53 +++++++++++++++--------------------------------------
+ oscam-log.c          | 10 ++++------
+ oscam-net.c          | 68 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++-
+ oscam-net.h          |  5 +++++
+ 5 files changed, 95 insertions(+), 51 deletions(-)
 
 diff --git a/module-dvbapi.c b/module-dvbapi.c
-index c9e7532bdc2e7c5a8531605864a08ed54d66d199..488e00d7b5de6e854245d912f019e28b72e68b72 100644
+index 23242d9476e43ad324945025d355e54e6988689d..876252170724252a651a84ad63645b47c6ab1d4b 100644
 --- a/module-dvbapi.c
 +++ b/module-dvbapi.c
 @@ -5361,12 +5361,10 @@ int32_t dvbapi_net_init_listenfd(void)
@@ -49,7 +49,7 @@ index c9e7532bdc2e7c5a8531605864a08ed54d66d199..488e00d7b5de6e854245d912f019e28b
  	{
  		return 0;
  	}
-@@ -5385,7 +5383,7 @@ int32_t dvbapi_net_init_listenfd(void)
+@@ -5377,7 +5375,7 @@ int32_t dvbapi_net_init_listenfd(void)
  	setsockopt(listenfd, SOL_SOCKET, SO_REUSEADDR, (void *)&opt, sizeof(opt));
  	set_so_reuseport(listenfd);
  
@@ -59,10 +59,10 @@ index c9e7532bdc2e7c5a8531605864a08ed54d66d199..488e00d7b5de6e854245d912f019e28b
  		int saved_errno = errno;
  		close(listenfd);
 diff --git a/module-streamrelay.c b/module-streamrelay.c
-index 75b8116578a6ccfb9ef5174270aea865a0db7e41..6a7708e5524bef0ff557e31df353f31c565cb056 100644
+index 57c3b959a7e364659d263345c0681b066d5f258b..c411d55afd7577e31ef9ecade418126b3f2c2792 100644
 --- a/module-streamrelay.c
 +++ b/module-streamrelay.c
-@@ -82,24 +82,20 @@ static bool connect_to_radegast(void)
+@@ -82,7 +82,7 @@ static bool connect_to_radegast(void)
  	struct SOCKADDR cservaddr;
  
  	if (gRadegastFd == 0)
@@ -71,11 +71,7 @@ index 75b8116578a6ccfb9ef5174270aea865a0db7e41..6a7708e5524bef0ff557e31df353f31c
  
  	if (gRadegastFd < 0)
  	{
- 		gRadegastFd = 0;
- 		return false;
- 	}
--	set_socket_dualstack(gRadegastFd); // the server may have an IPv4 address
- 
+@@ -94,12 +94,9 @@ static bool connect_to_radegast(void)
  	int32_t flags = fcntl(gRadegastFd, F_GETFL);
  	fcntl(gRadegastFd, F_SETFL, flags | O_NONBLOCK);
  
@@ -90,18 +86,16 @@ index 75b8116578a6ccfb9ef5174270aea865a0db7e41..6a7708e5524bef0ff557e31df353f31c
  		{ return false; }
  
  	return true;
-@@ -1434,9 +1430,8 @@ static int32_t connect_to_stream(char *http_buf, int32_t http_buf_len, char *str
+@@ -1434,7 +1431,7 @@ static int32_t connect_to_stream(char *http_buf, int32_t http_buf_len, char *str
  	struct utsname buffer; uname(&buffer);
  	int32_t streamfd, status;
  
 -	if ((streamfd = socket(DEFAULT_AF, SOCK_STREAM, 0)) == -1)
 +	if ((streamfd = cs_socket(SOCK_STREAM, 0)) == -1) // takes IPv4 too: the source may have an IPv4 address
  		{ return streamfd; }
--	set_socket_dualstack(streamfd); // the source may have an IPv4 address
+ 	set_socket_dualstack(streamfd);
  
- 	struct timeval tv;
- 	tv.tv_sec = 2;
-@@ -1448,13 +1443,10 @@ static int32_t connect_to_stream(char *http_buf, int32_t http_buf_len, char *str
+@@ -1448,13 +1445,10 @@ static int32_t connect_to_stream(char *http_buf, int32_t http_buf_len, char *str
  		return -1;
  	}
  
@@ -117,7 +111,7 @@ index 75b8116578a6ccfb9ef5174270aea865a0db7e41..6a7708e5524bef0ff557e31df353f31c
  	{
  		cs_log("WARNING: Connect to stream source port %d failed.", cfg.stream_source_port);
  		close(streamfd);
-@@ -1937,11 +1929,8 @@ static void *stream_client_handler(void *arg)
+@@ -1937,11 +1931,8 @@ static void *stream_client_handler(void *arg)
  
  static void *stream_server(void)
  {
@@ -131,7 +125,7 @@ index 75b8116578a6ccfb9ef5174270aea865a0db7e41..6a7708e5524bef0ff557e31df353f31c
  	socklen_t clilen;
  	int32_t listenfd = -1, connfd, reuse = 1, i;
  	int8_t connaccepted;
-@@ -1996,33 +1985,18 @@ static void *stream_server(void)
+@@ -1996,33 +1987,19 @@ static void *stream_server(void)
  		{
  			gconnfd[i] = -1;
  		}
@@ -143,7 +137,7 @@ index 75b8116578a6ccfb9ef5174270aea865a0db7e41..6a7708e5524bef0ff557e31df353f31c
  			cs_log("ERROR: cannot create stream server socket! (errno=%d %s)", errno, strerror(errno));
  			break;
  		}
--		set_socket_dualstack(listenfd); // listen on IPv4 too
+ 		set_socket_dualstack(listenfd);
  
 -		bzero(&servaddr,sizeof(servaddr));
 -		servaddr.sin6_family = AF_INET6;
@@ -170,7 +164,7 @@ index 75b8116578a6ccfb9ef5174270aea865a0db7e41..6a7708e5524bef0ff557e31df353f31c
  		{
  			if (!exit_oscam)
  				{ cs_log("ERROR: cannot bind to stream server socket! (errno=%d %s)", errno, strerror(errno)); }
-@@ -2050,7 +2024,7 @@ static void *stream_server(void)
+@@ -2050,7 +2027,7 @@ static void *stream_server(void)
  		glistenfd = listenfd;
  		SAFE_MUTEX_UNLOCK(&stream_server_mutex);
  
@@ -179,7 +173,7 @@ index 75b8116578a6ccfb9ef5174270aea865a0db7e41..6a7708e5524bef0ff557e31df353f31c
  
  		while (!exit_oscam)
  		{
-@@ -2079,7 +2053,7 @@ static void *stream_server(void)
+@@ -2079,7 +2056,7 @@ static void *stream_server(void)
  
  							conndata->connfd = connfd;
  							conndata->connid = i;
@@ -189,7 +183,7 @@ index 75b8116578a6ccfb9ef5174270aea865a0db7e41..6a7708e5524bef0ff557e31df353f31c
  							break;
  						}
 diff --git a/oscam-log.c b/oscam-log.c
-index 89ff1cb7fd45177b0b109ac6a577477cdf3be5c1..f762f80e82cd9e48255324f70e7f2efbfdbd8477 100644
+index dfee05caf02ccad955d8754a833f5f78fdb203a0..f67575e57345271d015238e93f1b24dd19dbf3c9 100644
 --- a/oscam-log.c
 +++ b/oscam-log.c
 @@ -29,6 +29,7 @@ static pthread_cond_t log_thread_sleep_cond;
@@ -209,7 +203,7 @@ index 89ff1cb7fd45177b0b109ac6a577477cdf3be5c1..f762f80e82cd9e48255324f70e7f2efb
  		}
  	}
  
-@@ -753,20 +754,13 @@ static void init_syslog_socket(void)
+@@ -753,7 +754,7 @@ static void init_syslog_socket(void)
  	{
  		IN_ADDR_T in_addr;
  
@@ -218,10 +212,9 @@ index 89ff1cb7fd45177b0b109ac6a577477cdf3be5c1..f762f80e82cd9e48255324f70e7f2efb
  		{
  			perror("Socket create error!");
  		}
--		else
--		{
--			set_socket_dualstack(syslog_socket); // the syslog host may have an IPv4 address
--		}
+@@ -762,11 +763,8 @@ static void init_syslog_socket(void)
+ 			set_socket_dualstack(syslog_socket);
+ 		}
  
 -		memset((char *) &syslog_addr, 0, sizeof(syslog_addr));
 -		SIN_GET_FAMILY(syslog_addr) = DEFAULT_AF;
@@ -233,7 +226,7 @@ index 89ff1cb7fd45177b0b109ac6a577477cdf3be5c1..f762f80e82cd9e48255324f70e7f2efb
  }
  
 diff --git a/oscam-net.c b/oscam-net.c
-index dcdf72c8229945a608d2a4fb27dfef9401ea79bd..8dcb0b8ec511812c3cf4f5ecc736f1c49189062a 100644
+index 7c7e88bc0a4c30221d153f1fdf037c26d84bec80..273376b920f42f1e9961b2cad3c9f4ad4c2c73e7 100644
 --- a/oscam-net.c
 +++ b/oscam-net.c
 @@ -370,7 +370,7 @@ static int32_t cs_resolve_all(const char *hostname, struct resolved_addr *list,
@@ -245,56 +238,7 @@ index dcdf72c8229945a608d2a4fb27dfef9401ea79bd..8dcb0b8ec511812c3cf4f5ecc736f1c4
  #else
  	hints.ai_family = AF_INET;
  #endif
-@@ -843,12 +843,13 @@ int32_t accept_connection(struct s_module *module, int8_t module_idx, int8_t por
- 		if((n = recvfrom(port->fd, buf + 3, 1024 - 3, 0, (struct sockaddr *)&cad, (socklen_t *)&scad)) > 0)
- 		{
- 			uint16_t rl;
--			cl = find_client_by_ip(SIN_GET_ADDR(cad), ntohs(SIN_GET_PORT(cad)));
-+			IN_ADDR_T ip = cs_sockaddr_ip(&cad); // the port can be an IPv4 socket (system without IPv6)
-+			cl = find_client_by_ip(ip, ntohs(SIN_GET_PORT(cad)));
- 			rl = n;
- 			buf[0] = 'U';
- 			memcpy(buf + 1, &rl, 2);
- 
--			if(cs_check_violation(SIN_GET_ADDR(cad), port->s_port))
-+			if(cs_check_violation(ip, port->s_port))
- 			{
- 				NULLFREE(buf);
- 				return 0;
-@@ -856,12 +857,12 @@ int32_t accept_connection(struct s_module *module, int8_t module_idx, int8_t por
- 
- 			cs_log_dbg(D_TRACE, "got %d bytes on port %d from ip %s:%d client %s",
- 							n, port->s_port,
--							cs_inet_ntoa(SIN_GET_ADDR(cad)), SIN_GET_PORT(cad),
-+							cs_inet_ntoa(ip), SIN_GET_PORT(cad),
- 							username(cl));
- 
- 			if(!cl)
- 			{
--				cl = create_client(SIN_GET_ADDR(cad));
-+				cl = create_client(ip);
- 				if(!cl) { return 0; }
- 
- 				cl->module_idx = module_idx;
-@@ -885,14 +886,15 @@ int32_t accept_connection(struct s_module *module, int8_t module_idx, int8_t por
- 		int32_t pfd3;
- 		if((pfd3 = accept(port->fd, (struct sockaddr *)&cad, (socklen_t *)&scad)) > 0)
- 		{
-+			IN_ADDR_T ip = cs_sockaddr_ip(&cad); // the port can be an IPv4 socket (system without IPv6)
- 
--			if(cs_check_violation(SIN_GET_ADDR(cad), port->s_port))
-+			if(cs_check_violation(ip, port->s_port))
- 			{
- 				close(pfd3);
- 				return 0;
- 			}
- 
--			cl = create_client(SIN_GET_ADDR(cad));
-+			cl = create_client(ip);
- 			if(cl == NULL)
- 			{
- 				close(pfd3);
-@@ -944,6 +946,88 @@ int32_t set_socket_dualstack(int32_t fd)
+@@ -960,6 +960,72 @@ IN_ADDR_T cs_sockaddr_ip(const struct SOCKADDR *sa)
  #endif
  }
  
@@ -364,39 +308,22 @@ index dcdf72c8229945a608d2a4fb27dfef9401ea79bd..8dcb0b8ec511812c3cf4f5ecc736f1c4
 +#endif
 +}
 +
-+// The address in a socket address, as oscam works with it: IPv4 of an IPv4 socket becomes v4-mapped
-+IN_ADDR_T cs_sockaddr_ip(struct SOCKADDR *sa)
-+{
-+#ifdef IPV6SUPPORT
-+	if(((struct sockaddr *)sa)->sa_family == AF_INET)
-+	{
-+		IN_ADDR_T ip;
-+		cs_in6addr_ipv4map(&ip, ((struct sockaddr_in *)sa)->sin_addr.s_addr);
-+		return ip;
-+	}
-+	return ((struct sockaddr_in6 *)sa)->sin6_addr;
-+#else
-+	return sa->sin_addr.s_addr;
-+#endif
-+}
-+
  int32_t bind_with_wait(int32_t fd, const struct sockaddr *addr, socklen_t addrlen, const char *desc)
  {
  	int32_t remaining = (cfg.bindwait > 0) ? cfg.bindwait : 0;
 diff --git a/oscam-net.h b/oscam-net.h
-index c2892388b262ab7f58e4a04a4ce940526101595f..b93c3c163aa77fcb492d62a771432046e931ff0e 100644
+index b682bbbf25f917f6661de97b738e3ebaeee3d4fa..41485f86cf217ba126efb8abb533bcaa5c61784e 100644
 --- a/oscam-net.h
 +++ b/oscam-net.h
-@@ -44,6 +44,12 @@ void setTCPTimeouts(int32_t sock);
- int set_nonblock(int32_t fd, bool nonblock);
+@@ -45,6 +45,11 @@ int set_nonblock(int32_t fd, bool nonblock);
  void set_so_reuseport(int fd);
  int32_t set_socket_dualstack(int32_t fd);
+ IN_ADDR_T cs_sockaddr_ip(const struct SOCKADDR *sa);
 +#ifdef IPV6SUPPORT
 +bool cs_ipv6_available(void);
 +#endif
 +int32_t cs_socket(int32_t type, int32_t proto);
 +socklen_t cs_sockaddr(struct SOCKADDR *sa, IN_ADDR_T *ip, uint16_t port);
-+IN_ADDR_T cs_sockaddr_ip(struct SOCKADDR *sa);
  int8_t check_fd_for_data(int32_t fd);
  int32_t recv_from_udpipe(uint8_t *);
  int32_t process_input(uint8_t *buf, int32_t buflen, int32_t timeout);

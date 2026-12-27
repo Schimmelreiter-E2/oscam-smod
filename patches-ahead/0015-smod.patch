@@ -272,7 +272,7 @@ index d19938136625f0f0f99ae7a873f9c82eeaef55d9..fc90c940e57814310de1926b19cc6694
  		break
  	;;
 diff --git a/globals.h b/globals.h
-index e0448003c4a46f627035900116c2b063d793e498..a76863cc744b716ddc354dad415a3f3cfeed31d9 100644
+index c3d0ed6e36021a60e5385f5406353c2868b68907..1516c54db7ac7a125b7960ad1bfec69421475a99 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -368,26 +368,35 @@
@@ -285,7 +285,7 @@ index e0448003c4a46f627035900116c2b063d793e498..a76863cc744b716ddc354dad415a3f3c
 -#define BOARD_URL				"https://board.streamboard.tv"
 +#define BOARD_URL				"https://github.com/Schimmelreiter-E2/oscam-smod/issues"
  #ifndef CS_VERSION
- #define CS_VERSION				"2.26.12-12093"
+ #define CS_VERSION				"2.26.12-12097"
  #endif
  #ifndef CS_GIT_COMMIT
  #define CS_GIT_COMMIT			"a2b4c6d8"
@@ -316,7 +316,7 @@ index e0448003c4a46f627035900116c2b063d793e498..a76863cc744b716ddc354dad415a3f3c
  #ifndef CS_LOGFILE
  #define CS_LOGFILE				"/var/log/oscam.log"
 diff --git a/module-webif.c b/module-webif.c
-index 79c05e39bf509a2a495d1ca705b8feefae2143e6..915965967b91ea3ae878198dd93fc6abab3ce422 100644
+index bf101839b02b27f0540c2552e8e971ceca6da2d6..1134d7b84dc05ddb692813601a9ec61ff354cb4e 100644
 --- a/module-webif.c
 +++ b/module-webif.c
 @@ -6913,7 +6913,7 @@ static char *send_oscam_status(struct templatevars * vars, struct uriparams * pa

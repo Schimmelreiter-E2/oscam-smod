@@ -62,10 +62,10 @@ index 76f777978e02c63a6ab6bc735510ab7fc3dc1853..f6742761c6641a229810433483640767
  SRC-$(CONFIG_READER_VIDEOGUARD) += reader-videoguard-common.c
  SRC-$(CONFIG_READER_VIDEOGUARD) += reader-videoguard1.c
 diff --git a/config.h b/config.h
-index d84c9da851eebfd238a009086f6a83bf43fc52d7..3b281ab3f4bab7101070015b5979710ed48fc04b 100644
+index ca22e70e074e33acac4e9faa15944f5b8c9e1ae7..4f23df749e7373b16a7739491ef64982bd89a8c2 100644
 --- a/config.h
 +++ b/config.h
-@@ -59,6 +59,8 @@
+@@ -58,6 +58,8 @@
  #define READER_VIDEOGUARD 1
  #define READER_DRE 1
  #define READER_TONGFANG 1
@@ -75,19 +75,19 @@ index d84c9da851eebfd238a009086f6a83bf43fc52d7..3b281ab3f4bab7101070015b5979710e
  #define READER_GRIFFIN 1
  #define READER_DGCRYPT 1
 diff --git a/config.sh b/config.sh
-index c663b455a49ae3454ec2675863284d6630224d09..1aaafd72a43fb9b0fbc2731d15fcb0794bfe9a24 100755
+index 329709d3bfd3cd8b635632fc7263324118e7d6a0..d19938136625f0f0f99ae7a873f9c82eeaef55d9 100755
 --- a/config.sh
 +++ b/config.sh
 @@ -2,7 +2,7 @@
  
- addons="WEBIF WEBIF_LIVELOG WEBIF_JQUERY WEBIF_WIKI WITH_COMPRESS_WEBIF HAVE_DVBAPI WITH_EXTENDED_CW WITH_NEUTRINO READ_SDT_CHARSETS CS_ANTICASC WITH_DEBUG MODULE_MONITOR WITH_LB CS_CACHEEX CS_CACHEEX_AIO CW_CYCLE_CHECK LCDSUPPORT LEDSUPPORT CLOCKFIX IPV6SUPPORT WITH_CARDLIST WITH_EMU WITH_SOFTCAM WITH_ARM_NEON WITH_SIGNING"
+ addons="WEBIF WEBIF_LIVELOG WEBIF_JQUERY WEBIF_WIKI WITH_COMPRESS_WEBIF HAVE_DVBAPI WITH_EXTENDED_CW WITH_NEUTRINO READ_SDT_CHARSETS CS_ANTICASC WITH_DEBUG MODULE_MONITOR WITH_LB CS_CACHEEX CS_CACHEEX_AIO CW_CYCLE_CHECK LCDSUPPORT LEDSUPPORT IPV6SUPPORT WITH_CARDLIST WITH_EMU WITH_SOFTCAM WITH_ARM_NEON WITH_SIGNING"
  protocols="MODULE_CAMD33 MODULE_CAMD35 MODULE_CAMD35_TCP MODULE_NEWCAMD MODULE_CCCAM MODULE_CCCSHARE MODULE_GBOX MODULE_RADEGAST MODULE_SCAM MODULE_SERIAL MODULE_CONSTCW MODULE_PANDORA MODULE_GHTTP MODULE_STREAMRELAY"
 -readers="READER_NAGRA READER_NAGRA_MERLIN READER_IRDETO READER_CONAX READER_CRYPTOWORKS READER_SECA READER_VIACCESS READER_VIDEOGUARD READER_DRE READER_TONGFANG READER_BULCRYPT READER_GRIFFIN READER_DGCRYPT"
 +readers="READER_NAGRA READER_NAGRA_MERLIN READER_IRDETO READER_CONAX READER_CRYPTOWORKS READER_SECA READER_VIACCESS READER_VIDEOGUARD READER_DRE READER_TONGFANG READER_STREAMGUARD READER_JET READER_BULCRYPT READER_GRIFFIN READER_DGCRYPT"
  card_readers="CARDREADER_PHOENIX CARDREADER_INTERNAL CARDREADER_SC8IN1 CARDREADER_MP35 CARDREADER_SMARGO CARDREADER_DB2COM CARDREADER_STAPI CARDREADER_STAPI5 CARDREADER_STINGER CARDREADER_DRECAS"
  
  defconfig="
-@@ -57,6 +57,8 @@ CONFIG_READER_VIACCESS=y
+@@ -56,6 +56,8 @@ CONFIG_READER_VIACCESS=y
  CONFIG_READER_VIDEOGUARD=y
  CONFIG_READER_DRE=y
  CONFIG_READER_TONGFANG=y
@@ -96,7 +96,7 @@ index c663b455a49ae3454ec2675863284d6630224d09..1aaafd72a43fb9b0fbc2731d15fcb079
  CONFIG_READER_BULCRYPT=y
  CONFIG_READER_GRIFFIN=y
  CONFIG_READER_DGCRYPT=y
-@@ -398,8 +400,9 @@ list_config() {
+@@ -397,8 +399,9 @@ list_config() {
  	not_have_flag USE_LIBCRYPTO && echo "CONFIG_LIB_AES=y" || echo "# CONFIG_LIB_AES=n"
  	enabled MODULE_CCCAM && echo "CONFIG_LIB_RC6=y" || echo "# CONFIG_LIB_RC6=n"
  	not_have_flag USE_LIBCRYPTO && enabled MODULE_CCCAM && echo "CONFIG_LIB_SHA1=y" || echo "# CONFIG_LIB_SHA1=n"
@@ -107,7 +107,7 @@ index c663b455a49ae3454ec2675863284d6630224d09..1aaafd72a43fb9b0fbc2731d15fcb079
  	not_have_flag USE_LIBCRYPTO && enabled_any READER_CONAX READER_CRYPTOWORKS READER_NAGRA READER_NAGRA_MERLIN WITH_EMU && echo "CONFIG_LIB_BIGNUM=y" || echo "# CONFIG_LIB_BIGNUM=n"
  	enabled READER_NAGRA_MERLIN && echo "CONFIG_LIB_MDC2=y" || echo "# CONFIG_LIB_MDC2=n"
  	enabled READER_NAGRA_MERLIN && echo "CONFIG_LIB_FAST_AES=y" || echo "# CONFIG_LIB_FAST_AES=n"
-@@ -576,6 +579,8 @@ menu_readers() {
+@@ -574,6 +577,8 @@ menu_readers() {
  		READER_VIDEOGUARD	"NDS Videoguard"	$(check_test "READER_VIDEOGUARD") \
  		READER_DRE			"DRE Crypt"			$(check_test "READER_DRE") \
  		READER_TONGFANG		"Tongfang"			$(check_test "READER_TONGFANG") \
@@ -1357,7 +1357,7 @@ index 0000000000000000000000000000000000000000..3b5caaaecc72e599fe87c604376fc509
 +
 +#endif
 diff --git a/globals.h b/globals.h
-index cfd99326f396b6d0981871945c8902dcacf9a045..23ca6472a8627eebf18f5ac6b7b245e306b521b1 100644
+index a2e3eb84aa2aed3efa2bc07c27ef2c2813502862..08ae8e20feb81898efc302ebd2ff6e0ea7f02b1b 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1735,7 +1735,7 @@ struct s_reader										// contains device info, reader info and card info
@@ -1492,7 +1492,7 @@ index 321f19e8637a9fd938eff99205a9680310c2b35a..368743d5df47e352590a0257b777e842
  			if(openxcas_add_filter(openxcas_stream_id, OPENXCAS_FILTER_ECM, 0, 0xffff, openxcas_ecm_pid, mask, comp, (void *)azbox_openxcas_ecm_callback) < 0)
  			{
 diff --git a/module-dvbapi.c b/module-dvbapi.c
-index f46121c6b73f8639f0e4e95190734ed95ec54765..c9e7532bdc2e7c5a8531605864a08ed54d66d199 100644
+index 1dd4da1fc50b333f06b23b1e55aaee599eef1d2d..23242d9476e43ad324945025d355e54e6988689d 100644
 --- a/module-dvbapi.c
 +++ b/module-dvbapi.c
 @@ -2859,13 +2859,17 @@ int32_t dvbapi_start_descrambling(int32_t demux_id, int32_t pid, int8_t checked,
@@ -1515,7 +1515,7 @@ index f46121c6b73f8639f0e4e95190734ed95ec54765..c9e7532bdc2e7c5a8531605864a08ed5
  						3000,
  						TYPE_ECM);
  
-@@ -5787,7 +5791,7 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
+@@ -5779,7 +5783,7 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
  				return;
  			}
  
@@ -1524,7 +1524,7 @@ index f46121c6b73f8639f0e4e95190734ed95ec54765..c9e7532bdc2e7c5a8531605864a08ed5
  			{
  				cs_log_dbg(D_DVBAPI, "Received an ECM with invalid ecmtable ID %02X -> ignoring!", buffer[0]);
  				curpid->tries--;
-@@ -5813,7 +5817,7 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
+@@ -5805,7 +5809,7 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
  			}
  #endif
  			// wait for odd / even ecm change (only not for irdeto!)
@@ -1533,7 +1533,7 @@ index f46121c6b73f8639f0e4e95190734ed95ec54765..c9e7532bdc2e7c5a8531605864a08ed5
  			{
  				if(!(er = get_ecmtask()))
  				{
-@@ -5949,7 +5953,8 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
+@@ -5941,7 +5945,8 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
  
  		// check for matching chid (unique ecm part in case of non-irdeto cas)
  		// plus added fix for seca2 monthly changing fakechid
@@ -1543,7 +1543,7 @@ index f46121c6b73f8639f0e4e95190734ed95ec54765..c9e7532bdc2e7c5a8531605864a08ed5
  		{
  			if(caid_is_irdeto(curpid->CAID))
  			{
-@@ -8513,7 +8518,14 @@ int32_t dvbapi_set_section_filter(int32_t demux_id, ECM_REQUEST *er, int32_t n)
+@@ -8505,7 +8510,14 @@ int32_t dvbapi_set_section_filter(int32_t demux_id, ECM_REQUEST *er, int32_t n)
  		ecmfilter = 0x80; // current processed ecm is odd, next will be filtered for even
  	}
  
@@ -1560,7 +1560,7 @@ index f46121c6b73f8639f0e4e95190734ed95ec54765..c9e7532bdc2e7c5a8531605864a08ed5
  		filter[0] = ecmfilter; // only accept new ecms (if previous odd, filter for even and vice versa)
  		mask[0] = 0xFF;
 diff --git a/module-webif.c b/module-webif.c
-index 32fa08f4bb5502afafc98bc48b943d897b886789..9542203ef1f7f703bae2690b06cee2cffc2cef6e 100644
+index a43f2a3ce1f79abe534b7203eb3cc09c585d605b..8762df91f597a163b20b010d6cdfe3eaa2c91938 100644
 --- a/module-webif.c
 +++ b/module-webif.c
 @@ -3340,6 +3340,21 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
@@ -1683,7 +1683,7 @@ index 69da0ca65b1c7247d847ec60d9d0b99fdaa6bd3f..1f6b0db3cae1d7f805a3c72caf42a54f
  			break;
  	}
 diff --git a/oscam-reader.c b/oscam-reader.c
-index 4dfa67e2bcb4ac35718c09148b2dfac19756e1d0..6d91ddcecbf7a5be3b5fe68be375a097a38b05ad 100644
+index 364833546ef0fbbafee186d106b27a30a5fc52d0..c5c550f7d56edf09c45bba79b31c73bb843fe052 100644
 --- a/oscam-reader.c
 +++ b/oscam-reader.c
 @@ -583,7 +583,7 @@ bool hexserialset(struct s_reader *rdr)
@@ -1717,10 +1717,10 @@ index 6e1c71370ddc72268cbd2e50c7a06359b748d767..3855ff8106c3e4fa15047da77417960b
  	return "unknown";
  }
 diff --git a/oscam.c b/oscam.c
-index 193878880457c71d67b290c2994203745ba03b50..75598664fca61020cb2521a17c58cba3cd1b7bab 100644
+index 67ead9dc8c92749963c01c53716f2e460dbffcf3..2d68e9e108c92a80b56963b2a9296078a103b890 100644
 --- a/oscam.c
 +++ b/oscam.c
-@@ -505,6 +505,8 @@ static void write_versionfile(bool use_stdout)
+@@ -504,6 +504,8 @@ static void write_versionfile(bool use_stdout)
  		write_readerconf(READER_VIDEOGUARD, "NDS Videoguard");
  		write_readerconf(READER_DRE, "DRE Crypt");
  		write_readerconf(READER_TONGFANG, "TONGFANG");
@@ -1729,7 +1729,7 @@ index 193878880457c71d67b290c2994203745ba03b50..75598664fca61020cb2521a17c58cba3
  		write_readerconf(READER_BULCRYPT, "Bulcrypt");
  		write_readerconf(READER_GRIFFIN, "Griffin");
  		write_readerconf(READER_DGCRYPT, "DGCrypt");
-@@ -567,6 +569,8 @@ static void do_report_emm_support(void)
+@@ -566,6 +568,8 @@ static void do_report_emm_support(void)
  		report_emm_support(READER_VIDEOGUARD, "NDS Videoguard");
  		report_emm_support(READER_DRE, "DRE Crypt");
  		report_emm_support(READER_TONGFANG, "TONGFANG");
@@ -1738,7 +1738,7 @@ index 193878880457c71d67b290c2994203745ba03b50..75598664fca61020cb2521a17c58cba3
  		report_emm_support(READER_BULCRYPT, "Bulcrypt");
  		report_emm_support(READER_GRIFFIN, "Griffin");
  		report_emm_support(READER_DGCRYPT, "DGCrypt");
-@@ -1753,6 +1757,12 @@ const struct s_cardsystem *cardsystems[] =
+@@ -1752,6 +1756,12 @@ const struct s_cardsystem *cardsystems[] =
  #ifdef READER_TONGFANG
  	&reader_tongfang,
  #endif

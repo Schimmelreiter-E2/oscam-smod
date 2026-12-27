@@ -11,7 +11,7 @@ type is set by itself on sogno-8800hd and unibox-hde, as reported by
  3 files changed, 107 insertions(+), 30 deletions(-)
 
 diff --git a/module-dvbapi.c b/module-dvbapi.c
-index f3a4804f4b3736d3f814e3153af664c6f73cdf93..f46121c6b73f8639f0e4e95190734ed95ec54765 100644
+index 65c75f6d37d500e637ff0b575c1bb41f2f4c0272..1dd4da1fc50b333f06b23b1e55aaee599eef1d2d 100644
 --- a/module-dvbapi.c
 +++ b/module-dvbapi.c
 @@ -354,7 +354,7 @@ struct s_dvbapi_priority *dvbapi_priority;
