@@ -1558,7 +1558,7 @@ index 0000000000000000000000000000000000000000..9cecc1d4669ee8af2ca727a5d8cde10c
 +Public License instead of this License.  But first, please read
 +<http://www.gnu.org/philosophy/why-not-lgpl.html>.
 diff --git a/README.md b/README.md
-index dc13a2555e3627c4b2a5755f81cedde6b4ae396b..8099c96ff1d0a5ee8b36a3a49cc6e0cd46513338 100644
+index dc13a2555e3627c4b2a5755f81cedde6b4ae396b..ab519194573d0d7cefa59507676fe59446b974e2 100644
 --- a/README.md
 +++ b/README.md
 @@ -1,79 +1,57 @@
@@ -1654,7 +1654,7 @@ index dc13a2555e3627c4b2a5755f81cedde6b4ae396b..8099c96ff1d0a5ee8b36a3a49cc6e0cd
 +Branches
 +--------
 +- `master` (default): Nagra CAK7 (Merlin) code exactly as in oscam-master. This is the recommended branch.
-+- `oscam-smod-family-cak7`: like `master`, but with the Nagra CAK7 (Merlin) core frozen at the family forum patch as of December 2022 (`patches-ahead/0018-family-cak7.patch` in that branch). Kept in sync with oscam-master in the same way, see below.
++- `oscam-smod-family-cak7`: like `master`, but with the Nagra CAK7 (Merlin) core frozen at the family forum patch as of December 2022 (the patch `family-cak7` in `patches-ahead/` of that branch). Kept in sync with oscam-master in the same way, see below.
 +- `r11720-emu798`: old state of `master` (oscam r11720, emu 798), no longer updated
 +
 +The family CAK7 branch
