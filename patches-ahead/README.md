@@ -18,22 +18,24 @@ still gives the tree, and that oscam-master with the first patch builds.
 | `0005-ncam-jet` | readers for Jet (DVN) and Streamguard and what belongs to them, from NCam |
 | `0006-ncam-cccam` | readers from a CCcam.cfg, `ccckeepaliveping`, Newbox and Hellboy servers, from NCam and reworked |
 | `0007-cacheex-log-bad-cw` | log control words for Videoguard from cache exchange that are probably bad |
-| `0008-reader-all-server-addresses` | readers use all addresses of their server, one after the other |
-| `0009-client-hostname-all-addresses` | `hostname` and `httpdyndns` accept every address of the name; last known addresses when a lookup fails |
-| `0010-lb-reconnect` | fix: load balancer blocked a reader after it had reconnected |
-| `0011-net-tcp-user-timeout` | a dead connection is noticed after 20 instead of 60 seconds |
-| `0012-net-ipv6-build-without-ipv6` | fix: parts of an oscam with IPv6 support did not work on a system without IPv6 |
-| `0013-reader-first-address-backoff` | a first address of a server that keeps failing is tried again less and less often |
-| `0014-reader-udp-address-answers` | fix: udp readers left an address that worked, and stayed long on one that did not answer |
-| `0015-smod` | what makes it oscam-smod: version, what is built by default, default settings |
-| `0016-smod-repository` | README, licence, the builds on GitHub, scripts, sample recipes and configuration |
+| `0008-reader-all-server-addresses` | readers try all addresses of their server, starting with the one that worked last |
+| `0009-reader-ipv6force` | the reader option `ipv6force` |
+| `0010-client-hostname-all-addresses` | `hostname` and `httpdyndns` accept every address of the name |
+| `0011-lb-reconnect` | fix: load balancer blocked a reader after it had reconnected |
+| `0012-reader-return-to-ipv6` | a reader that had to use IPv4 tries IPv6 again after 5 minutes, less and less often if it keeps failing |
+| `0013-reader-udp-first-answer` | udp readers leave an address that has not answered at all after 5 seconds |
+| `0014-resolve-keep-last-known` | the last known addresses are used when a name can't be resolved |
+| `0015-net-tcp-user-timeout` | a dead connection is noticed after 20 instead of 60 seconds |
+| `0016-smod` | what makes it oscam-smod: version, what is built by default, default settings |
+| `0017-smod-repository` | README, licence, the builds on GitHub, scripts, sample recipes and configuration |
 
 The branch `oscam-smod-family-cak7` has one more patch at the end, `family-cak7`: the Nagra CAK7
 core of the family forum patch as of December 2022 and the few other things in which that branch
 differs.
 
-`0008` to `0014` do not need the patches before them. Applied in this order they fit oscam-master
-as they are. The text at the top of each patch says more about it.
+`0008` to `0015` do not need the patches before them. Applied in this order they fit oscam-master
+as they are. `0008` to `0011` have been submitted to oscam-master and are the same as there; `0012`
+to `0015` are what smod adds to them. The text at the top of each patch says more about it.
 
 Using the patches
 -----------------

@@ -1,0 +1,83 @@
+Subject: reader: add ipv6force
+
+---
+ globals.h                                    | 3 +++
+ module-webif.c                               | 4 ++++
+ oscam-config-reader.c                        | 3 +++
+ oscam-reader.c                               | 9 +++++++++
+ webif/readerconfig/readerconfig_ipv6bit.html | 3 ++-
+ 5 files changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/globals.h b/globals.h
+index 98d96326bec1569308959fb5035bf0b37697bbb3..a80d316bea8d6445760e6e1c1bb2e13ce61bece7 100644
+--- a/globals.h
++++ b/globals.h
+@@ -1840,6 +1840,9 @@ struct s_reader										// contains device info, reader info and card info
+ 	int32_t			tcp_rto;						// reconnect timeout
+ 	int32_t			tcp_reconnect_delay;			// max tcp connection block delay
+ 	uint8_t			ipv4force;
++#ifdef IPV6SUPPORT
++	uint8_t			ipv6force;
++#endif
+ 	struct SOCKADDR	addr_list[MAX_HOST_ADDR];		// addresses of the server
+ 	uint8_t			addr_count;
+ 	uint8_t			addr_pos;						// the one in use
+diff --git a/module-webif.c b/module-webif.c
+index 02b499b0a623b805417f8a8a797f12ff54dec406..5736eb977f09063c1306eeb8d5d278ecd73227b8 100644
+--- a/module-webif.c
++++ b/module-webif.c
+@@ -2800,6 +2800,10 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
+ 
+ 	// IPv4 force
+ 	tpl_addVar(vars, TPLADD, "IPV4FORCE", (rdr->ipv4force == 1) ? "checked" : "");
++#ifdef IPV6SUPPORT
++	// IPv6 force
++	tpl_addVar(vars, TPLADD, "IPV6FORCE", (rdr->ipv6force == 1) ? "checked" : "");
++#endif
+ 
+ 	// Fallback
+ 	tpl_addVar(vars, TPLADD, "FALLBACKCHECKED", (rdr->fallback == 1) ? "checked" : "");
+diff --git a/oscam-config-reader.c b/oscam-config-reader.c
+index 168733c957a168fb95c3e768153eb079da86ae5d..6aa56c3f43538264f0836738a02b9ba0583515e7 100644
+--- a/oscam-config-reader.c
++++ b/oscam-config-reader.c
+@@ -1240,6 +1240,9 @@ static const struct config_list reader_opts[] =
+ 	DEF_OPT_FUNC("protocol"                       , 0,                                    protocol_fn),
+ 	DEF_OPT_FUNC("device"                         , 0,                                    device_fn),
+ 	DEF_OPT_UINT8("ipv4force"                     , OFS(ipv4force),                       0),
++#ifdef IPV6SUPPORT
++	DEF_OPT_UINT8("ipv6force"                     , OFS(ipv6force),                       0),
++#endif
+ 	DEF_OPT_HEX("key"                             , OFS(ncd_key),                         SIZEOF(ncd_key)),
+ 	DEF_OPT_SSTR("user"                           , OFS(r_usr),                           "", SIZEOF(r_usr)),
+ 	DEF_OPT_SSTR("password"                       , OFS(r_pwd),                           "", SIZEOF(r_pwd)),
+diff --git a/oscam-reader.c b/oscam-reader.c
+index e47627c2699fe4a5ebc8a00f3dfa6718843de98d..e474f2769325f0809950bfb3a1aee1dd80333ea5 100644
+--- a/oscam-reader.c
++++ b/oscam-reader.c
+@@ -787,6 +787,15 @@ int32_t hostResolve(struct s_reader *rdr)
+ 	if(!cl) { return 0; }
+ 
+ 	int32_t n = cs_resolve_all(rdr->device, rdr->ipv4force, list, MAX_HOST_ADDR);
++#ifdef IPV6SUPPORT
++	if(n && rdr->ipv6force && !rdr->ipv4force) // only use the IPv6 addresses, they come first
++	{
++		for(i = 0; i < n && ((struct sockaddr *)&list[i])->sa_family == AF_INET6; i++) { ; }
++		n = i;
++		if(!n)
++			{ rdr_log(rdr, "ipv6force: no usable IPv6 address for %s", rdr->device); }
++	}
++#endif
+ 	if(n)
+ 	{
+ 		memcpy(rdr->addr_list, list, n * sizeof(list[0]));
+diff --git a/webif/readerconfig/readerconfig_ipv6bit.html b/webif/readerconfig/readerconfig_ipv6bit.html
+index b1979f19856d0b57b75ea6079ed40ce709934d20..0f993444c0ac79c155311d13eb979a8f3beb815a 100644
+--- a/webif/readerconfig/readerconfig_ipv6bit.html
++++ b/webif/readerconfig/readerconfig_ipv6bit.html
+@@ -1 +1,2 @@
+-		<TR><TD><A>IPv4 force:</A></TD><TD><input name="ipv4force" type="hidden" value="0"><input name="ipv4force" type="checkbox" value="1" ##IPV4FORCE##><label></label></TD></TR>
+\ No newline at end of file
++		<TR><TD><A>IPv4 force:</A></TD><TD><input name="ipv4force" type="hidden" value="0"><input name="ipv4force" type="checkbox" value="1" ##IPV4FORCE##><label></label></TD></TR>
++		<TR><TD><A>IPv6 force:</A></TD><TD><input name="ipv6force" type="hidden" value="0"><input name="ipv6force" type="checkbox" value="1" ##IPV6FORCE##><label></label></TD></TR>
+\ No newline at end of file

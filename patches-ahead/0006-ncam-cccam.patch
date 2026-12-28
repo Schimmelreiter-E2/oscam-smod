@@ -29,7 +29,7 @@ Needs the patch oscam-emu (file menu of the WebIF).
  13 files changed, 344 insertions(+), 24 deletions(-)
 
 diff --git a/globals.h b/globals.h
-index 08ae8e20feb81898efc302ebd2ff6e0ea7f02b1b..069ce0aa874614ce2e93d0e1093d20299d35c737 100644
+index 065b3e76f8708edba9a764f6c98b56a1d16a7499..c1a4ed862cb9575cb52e0ceffa7251fc1918dbf3 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1828,10 +1828,12 @@ struct s_reader										// contains device info, reader info and card info
