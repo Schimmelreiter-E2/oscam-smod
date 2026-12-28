@@ -224,6 +224,7 @@ static void cs_user_resolve(struct s_auth *account, struct s_client *client)
 		IN_ADDR_T lastip, ip;
 		int32_t i;
 
+		uint8_t prefix = cs_host_prefix(account->dyndns);
 		IP_ASSIGN(lastip, account->dynip);
 		int32_t n = cs_resolve_keep(account->dyndns, cs_account_connected(account, client), list);
 		if(!n)
@@ -231,7 +232,7 @@ static void cs_user_resolve(struct s_auth *account, struct s_client *client)
 		for(i = 0; i < n; i++)
 		{
 			ip = cs_sockaddr_ip(&list[i]);
-			if(i == 0 || IP_EQUAL(ip, client->ip))
+			if(i == 0 || cs_ip_in_prefix(ip, client->ip, prefix))
 				{ IP_ASSIGN(account->dynip, ip); }
 		}
 		if(!IP_EQUAL(lastip, account->dynip))
@@ -447,9 +448,10 @@ int32_t cs_auth_client(struct s_client *client, struct s_auth *account, const ch
 		{
 			if(IP_ISSET(client->ip) && account->dyndns)
 			{
-				if(!IP_EQUAL(client->ip, account->dynip))
+				uint8_t prefix = cs_host_prefix(account->dyndns);
+				if(!IP_ISSET(account->dynip) || !cs_ip_in_prefix(client->ip, account->dynip, prefix))
 					{ cs_user_resolve(account, client); }
-				if(!IP_EQUAL(client->ip, account->dynip))
+				if(!IP_ISSET(account->dynip) || !cs_ip_in_prefix(client->ip, account->dynip, prefix))
 				{
 					cs_add_violation(client, account->usr);
 					rc = 2;

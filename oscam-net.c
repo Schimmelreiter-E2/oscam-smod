@@ -334,13 +334,58 @@ void cs_resolve_used(const char *hostname)
 }
 
 /*
- * cs_resolve_all() for the check of a peer. If the name can't be resolved, list (MAX_HOST_ADDR
+ * The names that peers are checked against (hostname, httpdyndns) can end with the length of
+ * the IPv6 prefix that has to match, name/56. Without one it is a /64: every device behind a
+ * line has its own IPv6 address, but the name has only that of one of them.
+ * Returns the length. What can't be the network of a single line only allows exact matches.
+ */
+uint8_t cs_host_prefix(const char *entry)
+{
+	const char *p = strchr(entry, '/');
+	char *end;
+
+	if(!p)
+		{ return 64; }
+
+	long prefix = strtol(p + 1, &end, 10);
+	if(end == p + 1 || *end || prefix < 32 || prefix > 128)
+	{
+		cs_log("%s: invalid prefix length, 32 to 128 is possible, using 128", entry);
+		return 128;
+	}
+	return prefix;
+}
+
+// Tells if two addresses belong together: the same IPv4 address or the same IPv6 prefix
+bool cs_ip_in_prefix(IN_ADDR_T a, IN_ADDR_T b, uint8_t prefix)
+{
+#ifdef IPV6SUPPORT
+	if(!IN6_IS_ADDR_V4MAPPED(&a) && !IN6_IS_ADDR_V4MAPPED(&b))
+	{
+		int32_t bytes = prefix / 8, bits = prefix % 8;
+		return !memcmp(a.s6_addr, b.s6_addr, bytes)
+			&& (!bits || !((a.s6_addr[bytes] ^ b.s6_addr[bytes]) >> (8 - bits)));
+	}
+#else
+	(void)prefix;
+#endif
+	return IP_EQUAL(a, b);
+}
+
+/*
+ * cs_resolve_all() for the check of a peer, hostname can have a prefix length. If the name can't be resolved, list (MAX_HOST_ADDR
  * entries) gets the addresses it had last, as long as they were resolved or in use within the
  * last RESOLVE_KEEP_SECONDS. With keep set, they are used however old they are.
  */
 int32_t cs_resolve_keep(const char *hostname, bool keep, struct SOCKADDR *list)
 {
-	int32_t n = cs_resolve_all(hostname, false, list, MAX_HOST_ADDR);
+	char name[128];
+	cs_strncpy(name, hostname, sizeof(name));
+	char *p = strchr(name, '/');
+	if(p)
+		{ *p = '\0'; }
+
+	int32_t n = cs_resolve_all(name, false, list, MAX_HOST_ADDR);
 
 	SAFE_MUTEX_LOCK(&resolved_lock);
 	struct resolved_host *host = resolved_find(hostname);

@@ -23,8 +23,11 @@ DESCRIPTIONS
        disabled = 0|1
 	  1 = account disabled, default:0
 
-       hostname = hostname
+       hostname = hostname[/prefix]
 	  host from which user connection is allowed
+
+	  IPv6: every address in the same /64 as the hostname is allowed. Another
+	  prefix length (32 to 128) can be set, /128 allows only the exact address.
 
        expdate = <year>-<month>-<day>|<year>/<month>/<day>
 	  expiration date for account, default:none
