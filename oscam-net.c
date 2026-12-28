@@ -294,6 +294,79 @@ int32_t cs_resolve_all(const char *hostname, bool ipv4only, struct SOCKADDR *lis
 	return n;
 }
 
+#define RESOLVE_KEEP_HOSTS 32
+#ifndef RESOLVE_KEEP_SECONDS
+#define RESOLVE_KEEP_SECONDS 3600 // how long the last known addresses stay valid after they were resolved or in use
+#endif
+
+struct resolved_host
+{
+	char name[128];
+	time_t used; // when the addresses were resolved or in use last
+	int32_t n;
+	struct SOCKADDR list[MAX_HOST_ADDR];
+};
+
+static struct resolved_host resolved_hosts[RESOLVE_KEEP_HOSTS];
+static int32_t resolved_next;
+static pthread_mutex_t resolved_lock = PTHREAD_MUTEX_INITIALIZER;
+
+// Returns the remembered addresses of hostname, call with resolved_lock held
+static struct resolved_host *resolved_find(const char *hostname)
+{
+	int32_t i;
+	for(i = 0; i < RESOLVE_KEEP_HOSTS; i++)
+	{
+		if(resolved_hosts[i].n && streq(resolved_hosts[i].name, hostname))
+			{ return &resolved_hosts[i]; }
+	}
+	return NULL;
+}
+
+// The addresses of hostname are in use, they stay valid for RESOLVE_KEEP_SECONDS from now on
+void cs_resolve_used(const char *hostname)
+{
+	SAFE_MUTEX_LOCK(&resolved_lock);
+	struct resolved_host *host = resolved_find(hostname);
+	if(host)
+		{ host->used = time(NULL); }
+	SAFE_MUTEX_UNLOCK(&resolved_lock);
+}
+
+/*
+ * cs_resolve_all() for the check of a peer. If the name can't be resolved, list (MAX_HOST_ADDR
+ * entries) gets the addresses it had last, as long as they were resolved or in use within the
+ * last RESOLVE_KEEP_SECONDS. With keep set, they are used however old they are.
+ */
+int32_t cs_resolve_keep(const char *hostname, bool keep, struct SOCKADDR *list)
+{
+	int32_t n = cs_resolve_all(hostname, false, list, MAX_HOST_ADDR);
+
+	SAFE_MUTEX_LOCK(&resolved_lock);
+	struct resolved_host *host = resolved_find(hostname);
+	if(n && cs_strlen(hostname) < sizeof(host->name))
+	{
+		if(!host)
+		{
+			host = &resolved_hosts[resolved_next];
+			resolved_next = (resolved_next + 1) % RESOLVE_KEEP_HOSTS;
+			cs_strncpy(host->name, hostname, sizeof(host->name));
+		}
+		host->n = n;
+		host->used = time(NULL);
+		memcpy(host->list, list, n * sizeof(list[0]));
+	}
+	else if(!n && host && (keep || llabs(time(NULL) - host->used) <= RESOLVE_KEEP_SECONDS))
+	{
+		n = host->n;
+		memcpy(list, host->list, n * sizeof(list[0]));
+		cs_log("%s: using the last known addresses", hostname);
+	}
+	SAFE_MUTEX_UNLOCK(&resolved_lock);
+
+	return n;
+}
+
 /* Returns the ip from the given hostname. */
 uint32_t cs_getIPfromHost(const char *hostname)
 {
