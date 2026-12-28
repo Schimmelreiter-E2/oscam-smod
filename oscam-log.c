@@ -754,17 +754,19 @@ static void init_syslog_socket(void)
 	{
 		IN_ADDR_T in_addr;
 
-		if ((syslog_socket = cs_socket(SOCK_DGRAM, IPPROTO_UDP)) == -1) // takes IPv4 too: the syslog host may have an IPv4 address
+		set_null_ip(&in_addr);
+		cs_resolve(cfg.sysloghost, &in_addr, NULL, NULL);
+		if(!IP_ISSET(in_addr))
+			{ return; }
+
+		syslog_addr_len = cs_sockaddr(&syslog_addr, &in_addr, (uint16_t)cfg.syslogport);
+		if(!syslog_addr_len)
+			{ return; }
+
+		if ((syslog_socket = cs_socket(SOCK_DGRAM, IPPROTO_UDP)) == -1)
 		{
 			perror("Socket create error!");
 		}
-		else
-		{
-			set_socket_dualstack(syslog_socket);
-		}
-
-		cs_resolve(cfg.sysloghost, &in_addr, NULL, NULL);
-		syslog_addr_len = cs_sockaddr(&syslog_addr, &in_addr, (uint16_t)cfg.syslogport);
 	}
 }
 

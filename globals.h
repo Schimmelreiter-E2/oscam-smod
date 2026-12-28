@@ -372,7 +372,7 @@
 #define WIKI_URL				"https://git.streamboard.info/common/oscam/-/wikis"
 #define BOARD_URL				"https://github.com/Schimmelreiter-E2/oscam-smod/issues"
 #ifndef CS_VERSION
-#define CS_VERSION				"2.26.12-12097"
+#define CS_VERSION				"2.26.12-12098"
 #endif
 #ifndef CS_GIT_COMMIT
 #define CS_GIT_COMMIT			"a2b4c6d8"
@@ -609,6 +609,7 @@ typedef uint64_t				group_t;
 #define BAN_SLEEPING			4		// Failban mask for sleeping user
 #define BAN_DUPLICATE			8		// Failban mask for duplicate user
 
+#define MAX_HOST_ADDR			8		// maximum addresses used per host name
 #define MAX_HTTP_DYNDNS			3		// maximum allowed Dyndns addresses for webif access
 
 #define CHECK_WAKEUP			1
@@ -1849,13 +1850,13 @@ struct s_reader										// contains device info, reader info and card info
 	int32_t			tcp_rto;						// reconnect timeout
 	int32_t			tcp_reconnect_delay;			// max tcp connection block delay
 	uint8_t			ipv4force;
-	time_t			addr_failed;					// time the reader had to move on to another address of the server
-	int32_t			addr_retry;						// seconds after that until the first address is tried again (0 = ADDR_RETRY_FIRST)
-	int8_t			addr_pos;						// position of the address in use among the addresses of the server (1 = first)
-	int8_t			addr_probe;						// the first address is being tried again
-	time_t			addr_wait;						// udp: since when a request has been waiting for an answer (0 = none is)
-	int8_t			addr_answered;					// udp: the address in use has answered
-	int8_t			addr_round;						// udp: all addresses were tried and none of them answered
+#ifdef IPV6SUPPORT
+	uint8_t			ipv6force;
+#endif
+	struct SOCKADDR	addr_list[MAX_HOST_ADDR];		// addresses of the server
+	uint8_t			addr_count;
+	uint8_t			addr_pos;						// the one in use
+	time_t			udp_wait;						// udp: time of the first request without an answer since then
 	struct timeb	tcp_block_connect_till;			// time tcp connect ist blocked
 	int32_t			tcp_block_delay;				// incrementing block time
 	time_t			last_g;							// get (if last_s-last_g>tcp_rto - reconnect )
@@ -2354,7 +2355,7 @@ struct s_config
 	int8_t			http_showcacheexinfo;
 	struct s_ip		*http_allowed;
 	int8_t			http_readonly;
-	IN_ADDR_T		http_dynip[MAX_HTTP_DYNDNS];
+	IN_ADDR_T		http_dynip[MAX_HTTP_DYNDNS][MAX_HOST_ADDR];
 	uint8_t			http_dyndns[MAX_HTTP_DYNDNS][64];
 	int8_t			http_use_ssl;
 	int8_t			https_force_secure_mode;

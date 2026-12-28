@@ -28,12 +28,8 @@ extern void cs_getIPv6fromHost(const char *hostname, struct in6_addr *addr, stru
 void cs_inet_ntoa_init(void);
 char *cs_inet_ntoa(IN_ADDR_T addr);
 void cs_inet_addr(char *txt, IN_ADDR_T *out);
+int32_t cs_resolve_all(const char *hostname, bool ipv4only, struct SOCKADDR *list, int32_t max);
 void cs_resolve(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
-#define RESOLVE_NEXT     1 // return the address following the current one
-#define RESOLVE_IPV4ONLY 2 // use the IPv4 addresses of the name only
-#define RESOLVE_KEEP     4 // if the name can't be resolved, use its last known addresses however old they are
-int32_t cs_resolve_rr(const char *hostname, IN_ADDR_T *cur, int32_t flags, IN_ADDR_T *ip, struct SOCKADDR *sa, socklen_t *sa_len);
-void cs_resolve_used(const char *hostname);
 IN_ADDR_T get_null_ip(void);
 void set_null_ip(IN_ADDR_T *ip);
 void set_localhost_ip(IN_ADDR_T *ip);
@@ -44,12 +40,12 @@ void setTCPTimeouts(int32_t sock);
 int set_nonblock(int32_t fd, bool nonblock);
 void set_so_reuseport(int fd);
 int32_t set_socket_dualstack(int32_t fd);
-IN_ADDR_T cs_sockaddr_ip(const struct SOCKADDR *sa);
 #ifdef IPV6SUPPORT
 bool cs_ipv6_available(void);
 #endif
 int32_t cs_socket(int32_t type, int32_t proto);
-socklen_t cs_sockaddr(struct SOCKADDR *sa, IN_ADDR_T *ip, uint16_t port);
+socklen_t cs_sockaddr(struct SOCKADDR *sa, const IN_ADDR_T *ip, uint16_t port);
+IN_ADDR_T cs_sockaddr_ip(const struct SOCKADDR *sa);
 int8_t check_fd_for_data(int32_t fd);
 int32_t recv_from_udpipe(uint8_t *);
 int32_t process_input(uint8_t *buf, int32_t buflen, int32_t timeout);

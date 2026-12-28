@@ -104,8 +104,8 @@ static int32_t __camd35_send(struct s_client *cl, uint8_t *buf, int32_t buflen, 
 		if(cl->reader && answer_awaited)
 		{
 			cl->reader->last_s = time(NULL);
-			if(cl->is_udp)
-				{ reader_addr_sent(cl->reader); }
+			if(!cl->reader->udp_wait)
+				{ cl->reader->udp_wait = cl->reader->last_s; }
 		}
 
 		if(cl->reader && !answer_awaited)
@@ -777,32 +777,16 @@ static void camd35_process_emm(uint8_t *buf, int buflen, int emmlen)
 
 int32_t camd35_tcp_connect(struct s_client *cl)
 {
-	if(cl->is_udp) // check for udp client
+	if(cl->is_udp && cl->reader->tcp_connected)
 	{
-		if(!IP_ISSET(SIN_GET_ADDR(cl->udp_sa))) // check ip is set
+		struct s_reader *rdr = cl->reader;
+
+		// The last send failed or the server doesn't answer: go on with its next address.
+		// The name is resolved again then, which also discovers the ip change of a dynamic ip server.
+		if(!IP_ISSET(SIN_GET_ADDR(cl->udp_sa))
+			|| (rdr->tcp_rto && rdr->udp_wait && time(NULL) - rdr->udp_wait > rdr->tcp_rto))
 		{
-			if(!(hostResolve(cl->reader))) // no ip -> try to resolve ip of client
-			{
-				network_tcp_connection_close(cl->reader, "no ip");
-				return 0;
-			}
-		}
-
-		// No answers: try the next address of the server. This also discovers the ip change of
-		// a server with a dynamic ip. The request that is about to be sent goes to the new address.
-		if(cl->reader->tcp_connected && reader_addr_silent(cl->reader))
-		{
-			IN_ADDR_T last_ip;
-			IP_ASSIGN(last_ip, cl->ip);
-
-			if(!hostResolveNext(cl->reader))
-			{
-				network_tcp_connection_close(cl->reader, "no ip");
-				return 0;
-			}
-
-			if(!IP_EQUAL(last_ip, cl->ip))
-				{ network_udp_address_change(cl->reader); }
+			network_udp_next_address(rdr);
 		}
 	}
 
@@ -839,7 +823,7 @@ int32_t camd35_tcp_connect(struct s_client *cl)
 		return 0;
 	}
 
-	// check if client reached timeout: tcp on timeout disconnect reader (udp: see above)
+	// check if client reached timeout, tcp on timeout disconnect reader
 	if(!cl->is_udp && cl->reader->tcp_rto && (cl->reader->last_s - cl->reader->last_g > cl->reader->tcp_rto))
 	{
 		network_tcp_connection_close(cl->reader, "rto");
@@ -1128,7 +1112,7 @@ static int32_t camd35_recv_chk(struct s_client *client, uint8_t *dcw, int32_t *r
 	struct s_reader *rdr = client->reader;
 
 	rdr->last_g = time(NULL); // last receive is now
-	reader_addr_answered(rdr);
+	rdr->udp_wait = 0;
 
 	// reading CMD05 Emm request and set serial
 	if(buf[0] == 0x05 && buf[1] == 111)

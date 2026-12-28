@@ -401,16 +401,6 @@ void save_stat_to_file(int32_t thread)
 }
 
 /**
- * Tells if the time t lies before the current connection of a network reader was established.
- * A timeout from that time says nothing about the reader: its connection was broken then.
- **/
-static bool before_reader_connect(struct s_reader *rdr, time_t t)
-{
-	struct s_client *cl = rdr->client;
-	return is_network_reader(rdr) && cl && rdr->tcp_connected && t <= cl->login;
-}
-
-/**
  * fail_factor is multiplied to the reopen_time. This function increases the fail_factor
  **/
 static void inc_fail(READER_STAT *s)
@@ -600,13 +590,6 @@ static void add_stat(struct s_reader *rdr, ECM_REQUEST *er, int32_t ecm_time, in
 
 	if((uint32_t)ecm_time >= cfg.ctimeout)
 		{ rc = E_TIMEOUT;}
-
-	// IGNORE timeouts of requests that were sent before the reader (re)connected: they went into a broken connection
-	if(rc == E_TIMEOUT && before_reader_connect(rdr, er->tps.time))
-	{
-		cs_log_dbg(D_LB, "loadbalancer: NOT adding stat (no block) for reader %s because it reconnected after the request was sent", rdr->label);
-		return;
-	}
 
 	STAT_QUERY q;
 	get_stat_query(er, &q);
@@ -957,6 +940,17 @@ static void reset_avgtime_reader(READER_STAT *s, struct s_reader *rdr)
 	cs_readunlock(__func__, &rdr->lb_stat_lock);
 }
 
+/* Returns true if the last timeout belongs to a request that was sent before the reader connected.
+ * Such a timeout says nothing about the current connection. It counts once: the timeout of a
+ * request sent on the current connection blocks the reader as usual.
+ */
+static bool timeout_before_connect(struct s_reader *rdr, READER_STAT *s)
+{
+	struct s_client *cl = rdr->client;
+	return s->rc == E_TIMEOUT && is_network_reader(rdr) && rdr->tcp_connected && cl
+			&& s->last_received.time - (time_t)(cfg.ctimeout / 1000) < cl->login;
+}
+
 /* force_reopen=1 -> force opening of block readers
  * force_reopen=0 -> no force opening of block readers, use reopen_seconds
  */
@@ -992,7 +986,7 @@ static void try_open_blocked_readers(ECM_REQUEST *er, STAT_QUERY *q, int32_t *ma
 		cs_ftime(&now);
 		int64_t gone = comp_timeb(&now, &s->last_received);
 		int32_t reopenseconds = get_reopen_seconds(s);
-		if(s->rc != E_FOUND && gone > reopenseconds*1000 )
+		if(s->rc != E_FOUND && (gone > reopenseconds*1000 || timeout_before_connect(rdr, s)))
 		{
 			if(*max_reopen)
 			{
@@ -1042,18 +1036,6 @@ void stat_get_best_reader(ECM_REQUEST *er)
 
 	STAT_QUERY q;
 	get_stat_query(er, &q);
-
-	// a timeout from before the current connection of a network reader does not block it any longer
-	for(ea = er->matching_rdr; ea; ea = ea->next)
-	{
-		READER_STAT *st = get_stat(ea->reader, &q);
-		if(st && st->rc == E_TIMEOUT && before_reader_connect(ea->reader, st->last_received.time))
-		{
-			cs_log_dbg(D_LB, "loadbalancer: reader %s has reconnected since its last timeout, not blocked any longer", ea->reader->label);
-			st->rc = E_FOUND;
-			st->fail_factor = 0;
-		}
-	}
 
 	// auto-betatunnel: The trick is: "let the loadbalancer decide"!
 	if(cfg.lb_auto_betatunnel && caid_is_nagra(er->caid) && er->ecmlen) // nagra
