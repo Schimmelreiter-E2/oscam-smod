@@ -1157,6 +1157,9 @@ void network_udp_next_address(struct s_reader *reader)
 	}
 	reader->tcp_connected = 0;
 	reader->udp_wait = 0;
+	reader->udp_answered = 0;
+	if(reader->udp_tried < MAX_HOST_ADDR)
+		{ reader->udp_tried++; }
 #ifdef CS_CACHEEX_AIO
 #if defined(MODULE_CAMD35) || defined(MODULE_CAMD35_TCP)
 	cl->c35_extmode = 0;
