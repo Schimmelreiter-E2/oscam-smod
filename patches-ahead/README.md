@@ -25,17 +25,18 @@ still gives the tree, and that oscam-master with the first patch builds.
 | `0012-reader-return-to-ipv6` | a reader that had to use IPv4 tries IPv6 again after 5 minutes, less and less often if it keeps failing |
 | `0013-reader-udp-first-answer` | udp readers leave an address that has not answered at all after 5 seconds |
 | `0014-resolve-keep-last-known` | the last known addresses are used when a name can't be resolved |
-| `0015-net-tcp-user-timeout` | a dead connection is noticed after 20 instead of 60 seconds |
-| `0016-smod` | what makes it oscam-smod: version, what is built by default, default settings |
-| `0017-smod-repository` | README, licence, the builds on GitHub, scripts, sample recipes and configuration |
+| `0015-peer-ipv6-prefix` | `hostname` and `httpdyndns` accept the IPv6 prefix of the name, a /64 unless another one is set |
+| `0016-net-tcp-user-timeout` | a dead connection is noticed after 20 instead of 60 seconds |
+| `0017-smod` | what makes it oscam-smod: version, what is built by default, default settings |
+| `0018-smod-repository` | README, licence, the builds on GitHub, scripts, sample recipes and configuration |
 
 The branch `oscam-smod-family-cak7` has one more patch at the end, `family-cak7`: the Nagra CAK7
 core of the family forum patch as of December 2022 and the few other things in which that branch
 differs.
 
-`0008` to `0015` do not need the patches before them. Applied in this order they fit oscam-master
+`0008` to `0016` do not need the patches before them. Applied in this order they fit oscam-master
 as they are. `0008` to `0011` have been submitted to oscam-master and are the same as there; `0012`
-to `0015` are what smod adds to them. The text at the top of each patch says more about it.
+to `0016` are what smod adds to them. The text at the top of each patch says more about it.
 
 Using the patches
 -----------------

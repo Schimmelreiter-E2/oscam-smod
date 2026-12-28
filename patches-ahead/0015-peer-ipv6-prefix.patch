@@ -1,0 +1,271 @@
+Subject: client, webif: match the IPv6 prefix of hostname and httpdyndns
+
+With IPv6 every device behind a line has an address of its own, but the
+name in "hostname" or "httpdyndns" only has the address of one of them. So
+a browser or a client on another device was rejected although the name was
+right. With IPv4 this works, all of them share one address.
+
+An IPv6 address is accepted now if it is in the same /64 as an address of
+the name. Another prefix length can be set behind the name, 32 to 128:
+name/56 for a line with several networks, name/128 for exact matches only.
+IPv4 addresses always have to match exactly.
+---
+ Distribution/doc/man/oscam.conf.5   |  6 +++++-
+ Distribution/doc/man/oscam.user.5   |  5 ++++-
+ Distribution/doc/txt/oscam.conf.txt |  6 +++++-
+ Distribution/doc/txt/oscam.user.txt |  5 ++++-
+ globals.h                           |  1 +
+ module-webif.c                      |  6 +++++-
+ oscam-client.c                      |  8 +++++---
+ oscam-net.c                         | 49 +++++++++++++++++++++++++++++++++++++++++++++++--
+ oscam-net.h                         |  2 ++
+ 9 files changed, 78 insertions(+), 10 deletions(-)
+
+diff --git a/Distribution/doc/man/oscam.conf.5 b/Distribution/doc/man/oscam.conf.5
+index db0cca8a1ac3a614cf628d272b40b1e508742b87..95b5ec1563d6874afe5bbba65321c2ec451b16fb 100644
+--- a/Distribution/doc/man/oscam.conf.5
++++ b/Distribution/doc/man/oscam.conf.5
+@@ -593,12 +593,16 @@ http web interface connections allowed, default:127.0.0.1,192.168.0.0-192.168.25
+  example: httpallowed = 127.0.0.1,192.168.0.0-192.168.255.255
+ .RE
+ .PP
+-\fBhttpdyndns\fP = \fBhostname[,hostname][,hostname]\fP
++\fBhttpdyndns\fP = \fBhostname[/prefix][,hostname[/prefix]][,hostname[/prefix]]\fP
+ .RS 3n
+ http web interface connections allowed, default:none
+ 
++IPv6: every address in the same /64 as the hostname is allowed. Another prefix
++length (32 to 128) can be set, /128 allows only the exact address.
++
+  example: httpdyndns = host.example.com
+           httpdyndns = host1.example.com,host2.example.com
++          httpdyndns = host1.example.com/56,host2.example.com/128
+ .RE
+ .PP
+ \fBhttpsavefullcfg\fP = \fB0\fP|\fB1\fP
+diff --git a/Distribution/doc/man/oscam.user.5 b/Distribution/doc/man/oscam.user.5
+index c7a8ef05fca25dcf6166604946d5a446037ef377..4feed918452eb1e3d5147f0cf9c79525e0f55b8d 100644
+--- a/Distribution/doc/man/oscam.user.5
++++ b/Distribution/doc/man/oscam.user.5
+@@ -27,9 +27,12 @@ description of user account
+ 1 = account disabled, default:0
+ .RE
+ .PP
+-\fBhostname\fP = \fBhostname\fP
++\fBhostname\fP = \fBhostname[/prefix]\fP
+ .RS 3n
+ host from which user connection is allowed
++
++IPv6: every address in the same /64 as the hostname is allowed. Another prefix
++length (32 to 128) can be set, /128 allows only the exact address.
+ .RE
+ .PP
+ \fBexpdate\fP = \fB<year>-<month>-<day>\fP|\fB<year>/<month>/<day>\fP
+diff --git a/Distribution/doc/txt/oscam.conf.txt b/Distribution/doc/txt/oscam.conf.txt
+index 5efbcea3f1e9a8b54e71e0ff27750ae140d09b6b..920957ccdde44fb99307a3fa2c507bdcd163716e 100644
+--- a/Distribution/doc/txt/oscam.conf.txt
++++ b/Distribution/doc/txt/oscam.conf.txt
+@@ -421,11 +421,15 @@ DESCRIPTIONS
+ 
+ 	   example: httpallowed = 127.0.0.1,192.168.0.0-192.168.255.255
+ 
+-       httpdyndns = hostname[,hostname][,hostname]
++       httpdyndns = hostname[/prefix][,hostname[/prefix]][,hostname[/prefix]]
+ 	  http web interface connections allowed, default:none
+ 
++	  IPv6: every address in the same /64 as the hostname is allowed. Another
++	  prefix length (32 to 128) can be set, /128 allows only the exact address.
++
+ 	   example: httpdyndns = host.example.com
+ 		    httpdyndns = host1.example.com,host2.example.com
++		    httpdyndns = host1.example.com/56,host2.example.com/128
+ 
+        httpsavefullcfg = 0|1
+ 	  write config:
+diff --git a/Distribution/doc/txt/oscam.user.txt b/Distribution/doc/txt/oscam.user.txt
+index e0f7fe0fbd060b10c9550fcf0d9f8b23ab7f9261..03365da6ead36137feb4e56556e8950bb58cf1f5 100644
+--- a/Distribution/doc/txt/oscam.user.txt
++++ b/Distribution/doc/txt/oscam.user.txt
+@@ -23,9 +23,12 @@ DESCRIPTIONS
+        disabled = 0|1
+ 	  1 = account disabled, default:0
+ 
+-       hostname = hostname
++       hostname = hostname[/prefix]
+ 	  host from which user connection is allowed
+ 
++	  IPv6: every address in the same /64 as the hostname is allowed. Another
++	  prefix length (32 to 128) can be set, /128 allows only the exact address.
++
+        expdate = <year>-<month>-<day>|<year>/<month>/<day>
+ 	  expiration date for account, default:none
+ 
+diff --git a/globals.h b/globals.h
+index 1c4be253dc9f105585eef71f54b7952d98a45ef9..192b6ffb24acb33c8f2deed78fe5378209aaee7c 100644
+--- a/globals.h
++++ b/globals.h
+@@ -2352,6 +2352,7 @@ struct s_config
+ 	struct s_ip		*http_allowed;
+ 	int8_t			http_readonly;
+ 	IN_ADDR_T		http_dynip[MAX_HTTP_DYNDNS][MAX_HOST_ADDR];
++	uint8_t			http_dynprefix[MAX_HTTP_DYNDNS];	// IPv6 prefix length that has to match
+ 	uint8_t			http_dyndns[MAX_HTTP_DYNDNS][64];
+ 	int8_t			http_use_ssl;
+ 	int8_t			https_force_secure_mode;
+diff --git a/module-webif.c b/module-webif.c
+index 3a93a9d847ed701ba7f8507b8ffa596e81e82dc3..5185c5da08988c5ad8a5fd6daf75413ed739c028 100644
+--- a/module-webif.c
++++ b/module-webif.c
+@@ -10075,7 +10075,7 @@ static int8_t check_httpip_locked(IN_ADDR_T addr)
+ 	{
+ 		for(k = 0; k < MAX_HOST_ADDR; k++)
+ 		{
+-			if(IP_ISSET(cfg.http_dynip[i][k]) && IP_EQUAL(cfg.http_dynip[i][k], addr))
++			if(IP_ISSET(cfg.http_dynip[i][k]) && cs_ip_in_prefix(cfg.http_dynip[i][k], addr, cfg.http_dynprefix[i]))
+ 				{ return 1; }
+ 		}
+ 	}
+@@ -10088,6 +10088,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+ 	int8_t i;
+ 	bool need_resolve = false;
+ 	char hosts[MAX_HTTP_DYNDNS][64];
++	uint8_t prefix[MAX_HTTP_DYNDNS];
+ 	IN_ADDR_T resolved[MAX_HTTP_DYNDNS][MAX_HOST_ADDR];
+ 	struct SOCKADDR list[MAX_HOST_ADDR];
+ 
+@@ -10109,6 +10110,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+ 		{ return 0; }
+ 
+ 	memset(hosts, 0, sizeof(hosts));
++	memset(prefix, 128, sizeof(prefix));
+ 	memset(resolved, 0, sizeof(resolved));
+ 
+ 	cs_readlock(__func__, &http_lock);
+@@ -10129,6 +10131,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+ 	{
+ 		if(hosts[i][0])
+ 		{
++			prefix[i] = cs_host_prefix(hosts[i]);
+ 			int32_t k, n = cs_resolve_keep(hosts[i], false, list);
+ 			for(k = 0; k < n; k++)
+ 			{
+@@ -10140,6 +10143,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+ 
+ 	SAFE_MUTEX_LOCK(&webif_dyndns_lock);
+ 	memcpy(cfg.http_dynip, resolved, sizeof(cfg.http_dynip));
++	memcpy(cfg.http_dynprefix, prefix, sizeof(cfg.http_dynprefix));
+ 	i = check_httpip_locked(addr);
+ 	SAFE_MUTEX_UNLOCK(&webif_dyndns_lock);
+ 
+diff --git a/oscam-client.c b/oscam-client.c
+index bd5f8652355e4d76e6cc14027db0f2abe0859527..fb1f267f3d228d5ab8584a03687de6ed583cc329 100644
+--- a/oscam-client.c
++++ b/oscam-client.c
+@@ -224,6 +224,7 @@ static void cs_user_resolve(struct s_auth *account, struct s_client *client)
+ 		IN_ADDR_T lastip, ip;
+ 		int32_t i;
+ 
++		uint8_t prefix = cs_host_prefix(account->dyndns);
+ 		IP_ASSIGN(lastip, account->dynip);
+ 		int32_t n = cs_resolve_keep(account->dyndns, cs_account_connected(account, client), list);
+ 		if(!n)
+@@ -231,7 +232,7 @@ static void cs_user_resolve(struct s_auth *account, struct s_client *client)
+ 		for(i = 0; i < n; i++)
+ 		{
+ 			ip = cs_sockaddr_ip(&list[i]);
+-			if(i == 0 || IP_EQUAL(ip, client->ip))
++			if(i == 0 || cs_ip_in_prefix(ip, client->ip, prefix))
+ 				{ IP_ASSIGN(account->dynip, ip); }
+ 		}
+ 		if(!IP_EQUAL(lastip, account->dynip))
+@@ -447,9 +448,10 @@ int32_t cs_auth_client(struct s_client *client, struct s_auth *account, const ch
+ 		{
+ 			if(IP_ISSET(client->ip) && account->dyndns)
+ 			{
+-				if(!IP_EQUAL(client->ip, account->dynip))
++				uint8_t prefix = cs_host_prefix(account->dyndns);
++				if(!IP_ISSET(account->dynip) || !cs_ip_in_prefix(client->ip, account->dynip, prefix))
+ 					{ cs_user_resolve(account, client); }
+-				if(!IP_EQUAL(client->ip, account->dynip))
++				if(!IP_ISSET(account->dynip) || !cs_ip_in_prefix(client->ip, account->dynip, prefix))
+ 				{
+ 					cs_add_violation(client, account->usr);
+ 					rc = 2;
+diff --git a/oscam-net.c b/oscam-net.c
+index 1440e6c0b405525d191875aa21a860097d0d5f03..19a52475a05a1b45967859bbeadd8ee63ca280a2 100644
+--- a/oscam-net.c
++++ b/oscam-net.c
+@@ -334,13 +334,58 @@ void cs_resolve_used(const char *hostname)
+ }
+ 
+ /*
+- * cs_resolve_all() for the check of a peer. If the name can't be resolved, list (MAX_HOST_ADDR
++ * The names that peers are checked against (hostname, httpdyndns) can end with the length of
++ * the IPv6 prefix that has to match, name/56. Without one it is a /64: every device behind a
++ * line has its own IPv6 address, but the name has only that of one of them.
++ * Returns the length. What can't be the network of a single line only allows exact matches.
++ */
++uint8_t cs_host_prefix(const char *entry)
++{
++	const char *p = strchr(entry, '/');
++	char *end;
++
++	if(!p)
++		{ return 64; }
++
++	long prefix = strtol(p + 1, &end, 10);
++	if(end == p + 1 || *end || prefix < 32 || prefix > 128)
++	{
++		cs_log("%s: invalid prefix length, 32 to 128 is possible, using 128", entry);
++		return 128;
++	}
++	return prefix;
++}
++
++// Tells if two addresses belong together: the same IPv4 address or the same IPv6 prefix
++bool cs_ip_in_prefix(IN_ADDR_T a, IN_ADDR_T b, uint8_t prefix)
++{
++#ifdef IPV6SUPPORT
++	if(!IN6_IS_ADDR_V4MAPPED(&a) && !IN6_IS_ADDR_V4MAPPED(&b))
++	{
++		int32_t bytes = prefix / 8, bits = prefix % 8;
++		return !memcmp(a.s6_addr, b.s6_addr, bytes)
++			&& (!bits || !((a.s6_addr[bytes] ^ b.s6_addr[bytes]) >> (8 - bits)));
++	}
++#else
++	(void)prefix;
++#endif
++	return IP_EQUAL(a, b);
++}
++
++/*
++ * cs_resolve_all() for the check of a peer, hostname can have a prefix length. If the name can't be resolved, list (MAX_HOST_ADDR
+  * entries) gets the addresses it had last, as long as they were resolved or in use within the
+  * last RESOLVE_KEEP_SECONDS. With keep set, they are used however old they are.
+  */
+ int32_t cs_resolve_keep(const char *hostname, bool keep, struct SOCKADDR *list)
+ {
+-	int32_t n = cs_resolve_all(hostname, false, list, MAX_HOST_ADDR);
++	char name[128];
++	cs_strncpy(name, hostname, sizeof(name));
++	char *p = strchr(name, '/');
++	if(p)
++		{ *p = '\0'; }
++
++	int32_t n = cs_resolve_all(name, false, list, MAX_HOST_ADDR);
+ 
+ 	SAFE_MUTEX_LOCK(&resolved_lock);
+ 	struct resolved_host *host = resolved_find(hostname);
+diff --git a/oscam-net.h b/oscam-net.h
+index cfcea353684051d05eb5839f449da050b601dd18..b15e3d102cc7cba20bdf9f2dfbc1bf8fdcf0e23f 100644
+--- a/oscam-net.h
++++ b/oscam-net.h
+@@ -31,6 +31,8 @@ void cs_inet_addr(char *txt, IN_ADDR_T *out);
+ int32_t cs_resolve_all(const char *hostname, bool ipv4only, struct SOCKADDR *list, int32_t max);
+ int32_t cs_resolve_keep(const char *hostname, bool keep, struct SOCKADDR *list);
+ void cs_resolve_used(const char *hostname);
++uint8_t cs_host_prefix(const char *entry);
++bool cs_ip_in_prefix(IN_ADDR_T a, IN_ADDR_T b, uint8_t prefix);
+ void cs_resolve(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
+ IN_ADDR_T get_null_ip(void);
+ void set_null_ip(IN_ADDR_T *ip);
