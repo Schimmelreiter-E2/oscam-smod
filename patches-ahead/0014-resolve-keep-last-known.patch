@@ -1,0 +1,190 @@
+Subject: net: use the last known addresses when a name can't be resolved
+
+A failure of the name resolution must not lock out a peer that was let in
+just before:
+
+- hostname of an account: the last known addresses are used as long as the
+  account has a connected client, and for one hour (RESOLVE_KEEP_SECONDS)
+  after they were resolved or after its last client disconnected
+- httpdyndns: for one hour after they were resolved
+- readers: without limit, now also in builds without IPv6 support
+---
+ module-webif.c |  2 +-
+ oscam-client.c | 20 +++++++++++++++++---
+ oscam-net.c    | 73 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ oscam-net.h    |  2 ++
+ oscam-reader.c |  4 ----
+ 5 files changed, 93 insertions(+), 8 deletions(-)
+
+diff --git a/module-webif.c b/module-webif.c
+index b457372955a4c88bc72ab4d4951857d11544c3da..3a93a9d847ed701ba7f8507b8ffa596e81e82dc3 100644
+--- a/module-webif.c
++++ b/module-webif.c
+@@ -10129,7 +10129,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+ 	{
+ 		if(hosts[i][0])
+ 		{
+-			int32_t k, n = cs_resolve_all(hosts[i], false, list, MAX_HOST_ADDR);
++			int32_t k, n = cs_resolve_keep(hosts[i], false, list);
+ 			for(k = 0; k < n; k++)
+ 			{
+ 				resolved[i][k] = cs_sockaddr_ip(&list[k]);
+diff --git a/oscam-client.c b/oscam-client.c
+index 77a4714291bb606636095035d565c7d7fe6e0a9c..bd5f8652355e4d76e6cc14027db0f2abe0859527 100644
+--- a/oscam-client.c
++++ b/oscam-client.c
+@@ -204,6 +204,18 @@ static void cs_fake_client(struct s_client *client, char *usr, int32_t uniq, IN_
+ /* Resolves the hostname of the specified account and saves its ip in account->dynip.
+    If it has several, the one of the client is taken if it is among them, otherwise the first one.
+    If the hostname is not configured, the ip is set to 0. */
++// Tells if the account has another client that is logged in (pcrc is set at login)
++static bool cs_account_connected(struct s_auth *account, struct s_client *client)
++{
++	struct s_client *cl;
++	bool connected = false;
++	cs_readlock(__func__, &clientlist_lock);
++	for(cl = first_client->next; cl && !connected; cl = cl->next)
++		{ connected = (cl != client && cl->typ == 'c' && cl->pcrc && cl->account == account && !cl->kill); }
++	cs_readunlock(__func__, &clientlist_lock);
++	return connected;
++}
++
+ static void cs_user_resolve(struct s_auth *account, struct s_client *client)
+ {
+ 	if(account->dyndns)
+@@ -213,11 +225,9 @@ static void cs_user_resolve(struct s_auth *account, struct s_client *client)
+ 		int32_t i;
+ 
+ 		IP_ASSIGN(lastip, account->dynip);
+-		int32_t n = cs_resolve_all(account->dyndns, false, list, MAX_HOST_ADDR);
+-#ifndef IPV6SUPPORT
++		int32_t n = cs_resolve_keep(account->dyndns, cs_account_connected(account, client), list);
+ 		if(!n)
+ 			{ set_null_ip(&account->dynip); }
+-#endif
+ 		for(i = 0; i < n; i++)
+ 		{
+ 			ip = cs_sockaddr_ip(&list[i]);
+@@ -775,6 +785,10 @@ void free_client(struct s_client *cl)
+ 
+ 	struct s_reader *rdr = cl->reader;
+ 
++	// The hostname of the account was in use by a logged in client until now
++	if(cl->typ == 'c' && cl->pcrc && cl->account && cl->account->dyndns)
++		{ cs_resolve_used(cl->account->dyndns); }
++
+ 	// Remove client from client list. kill_thread also removes this client, so here just if client exits itself...
+ 	struct s_client *prev, *cl2;
+ 	cs_writelock(__func__, &clientlist_lock);
+diff --git a/oscam-net.c b/oscam-net.c
+index 545ee66d193e3bb2faff4ba7a7dfd15673064381..1440e6c0b405525d191875aa21a860097d0d5f03 100644
+--- a/oscam-net.c
++++ b/oscam-net.c
+@@ -294,6 +294,79 @@ int32_t cs_resolve_all(const char *hostname, bool ipv4only, struct SOCKADDR *lis
+ 	return n;
+ }
+ 
++#define RESOLVE_KEEP_HOSTS 32
++#ifndef RESOLVE_KEEP_SECONDS
++#define RESOLVE_KEEP_SECONDS 3600 // how long the last known addresses stay valid after they were resolved or in use
++#endif
++
++struct resolved_host
++{
++	char name[128];
++	time_t used; // when the addresses were resolved or in use last
++	int32_t n;
++	struct SOCKADDR list[MAX_HOST_ADDR];
++};
++
++static struct resolved_host resolved_hosts[RESOLVE_KEEP_HOSTS];
++static int32_t resolved_next;
++static pthread_mutex_t resolved_lock = PTHREAD_MUTEX_INITIALIZER;
++
++// Returns the remembered addresses of hostname, call with resolved_lock held
++static struct resolved_host *resolved_find(const char *hostname)
++{
++	int32_t i;
++	for(i = 0; i < RESOLVE_KEEP_HOSTS; i++)
++	{
++		if(resolved_hosts[i].n && streq(resolved_hosts[i].name, hostname))
++			{ return &resolved_hosts[i]; }
++	}
++	return NULL;
++}
++
++// The addresses of hostname are in use, they stay valid for RESOLVE_KEEP_SECONDS from now on
++void cs_resolve_used(const char *hostname)
++{
++	SAFE_MUTEX_LOCK(&resolved_lock);
++	struct resolved_host *host = resolved_find(hostname);
++	if(host)
++		{ host->used = time(NULL); }
++	SAFE_MUTEX_UNLOCK(&resolved_lock);
++}
++
++/*
++ * cs_resolve_all() for the check of a peer. If the name can't be resolved, list (MAX_HOST_ADDR
++ * entries) gets the addresses it had last, as long as they were resolved or in use within the
++ * last RESOLVE_KEEP_SECONDS. With keep set, they are used however old they are.
++ */
++int32_t cs_resolve_keep(const char *hostname, bool keep, struct SOCKADDR *list)
++{
++	int32_t n = cs_resolve_all(hostname, false, list, MAX_HOST_ADDR);
++
++	SAFE_MUTEX_LOCK(&resolved_lock);
++	struct resolved_host *host = resolved_find(hostname);
++	if(n && cs_strlen(hostname) < sizeof(host->name))
++	{
++		if(!host)
++		{
++			host = &resolved_hosts[resolved_next];
++			resolved_next = (resolved_next + 1) % RESOLVE_KEEP_HOSTS;
++			cs_strncpy(host->name, hostname, sizeof(host->name));
++		}
++		host->n = n;
++		host->used = time(NULL);
++		memcpy(host->list, list, n * sizeof(list[0]));
++	}
++	else if(!n && host && (keep || llabs(time(NULL) - host->used) <= RESOLVE_KEEP_SECONDS))
++	{
++		n = host->n;
++		memcpy(list, host->list, n * sizeof(list[0]));
++		cs_log("%s: using the last known addresses", hostname);
++	}
++	SAFE_MUTEX_UNLOCK(&resolved_lock);
++
++	return n;
++}
++
+ /* Returns the ip from the given hostname. */
+ uint32_t cs_getIPfromHost(const char *hostname)
+ {
+diff --git a/oscam-net.h b/oscam-net.h
+index af4f66e21f662736321b12687033cd328374fbe0..cfcea353684051d05eb5839f449da050b601dd18 100644
+--- a/oscam-net.h
++++ b/oscam-net.h
+@@ -29,6 +29,8 @@ void cs_inet_ntoa_init(void);
+ char *cs_inet_ntoa(IN_ADDR_T addr);
+ void cs_inet_addr(char *txt, IN_ADDR_T *out);
+ int32_t cs_resolve_all(const char *hostname, bool ipv4only, struct SOCKADDR *list, int32_t max);
++int32_t cs_resolve_keep(const char *hostname, bool keep, struct SOCKADDR *list);
++void cs_resolve_used(const char *hostname);
+ void cs_resolve(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
+ IN_ADDR_T get_null_ip(void);
+ void set_null_ip(IN_ADDR_T *ip);
+diff --git a/oscam-reader.c b/oscam-reader.c
+index 1e0ad9c2e4da762f9c697f11c2d4acc2e49c8175..e7ce3464c216e67a10601662d63d3dcebd159cb9 100644
+--- a/oscam-reader.c
++++ b/oscam-reader.c
+@@ -809,10 +809,6 @@ int32_t hostResolve(struct s_reader *rdr)
+ 	}
+ 	else
+ 	{
+-#ifndef IPV6SUPPORT
+-		rdr->addr_count = 0;
+-		set_null_ip(&cl->ip);
+-#endif
+ 		pos = rdr->addr_pos; // the last known address is kept
+ 	}
+ 

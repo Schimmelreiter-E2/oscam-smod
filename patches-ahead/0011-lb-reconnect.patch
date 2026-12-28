@@ -1,0 +1,37 @@
+Subject: loadbalancer: let a reader retry after it has reconnected
+
+---
+ module-stat.c | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/module-stat.c b/module-stat.c
+index 284f47e0b218b2fb673f4e4a90691104b03f9e19..304402f5839af92bb4488108dce149711c526d6f 100644
+--- a/module-stat.c
++++ b/module-stat.c
+@@ -940,6 +940,17 @@ static void reset_avgtime_reader(READER_STAT *s, struct s_reader *rdr)
+ 	cs_readunlock(__func__, &rdr->lb_stat_lock);
+ }
+ 
++/* Returns true if the last timeout belongs to a request that was sent before the reader connected.
++ * Such a timeout says nothing about the current connection. It counts once: the timeout of a
++ * request sent on the current connection blocks the reader as usual.
++ */
++static bool timeout_before_connect(struct s_reader *rdr, READER_STAT *s)
++{
++	struct s_client *cl = rdr->client;
++	return s->rc == E_TIMEOUT && is_network_reader(rdr) && rdr->tcp_connected && cl
++			&& s->last_received.time - (time_t)(cfg.ctimeout / 1000) < cl->login;
++}
++
+ /* force_reopen=1 -> force opening of block readers
+  * force_reopen=0 -> no force opening of block readers, use reopen_seconds
+  */
+@@ -975,7 +986,7 @@ static void try_open_blocked_readers(ECM_REQUEST *er, STAT_QUERY *q, int32_t *ma
+ 		cs_ftime(&now);
+ 		int64_t gone = comp_timeb(&now, &s->last_received);
+ 		int32_t reopenseconds = get_reopen_seconds(s);
+-		if(s->rc != E_FOUND && gone > reopenseconds*1000 )
++		if(s->rc != E_FOUND && (gone > reopenseconds*1000 || timeout_before_connect(rdr, s)))
+ 		{
+ 			if(*max_reopen)
+ 			{

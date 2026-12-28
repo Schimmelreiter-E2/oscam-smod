@@ -1,0 +1,177 @@
+Subject: client, webif: accept all addresses of hostname and httpdyndns
+
+---
+ globals.h      |  2 +-
+ module-webif.c | 23 +++++++++++++++--------
+ oscam-client.c | 42 +++++++++++++++++-------------------------
+ oscam-net.c    |  7 -------
+ oscam-net.h    |  3 ---
+ 5 files changed, 33 insertions(+), 44 deletions(-)
+
+diff --git a/globals.h b/globals.h
+index a80d316bea8d6445760e6e1c1bb2e13ce61bece7..b4aa40b074a080d96d96734da530947efbbb1d6d 100644
+--- a/globals.h
++++ b/globals.h
+@@ -2345,7 +2345,7 @@ struct s_config
+ 	int8_t			http_showcacheexinfo;
+ 	struct s_ip		*http_allowed;
+ 	int8_t			http_readonly;
+-	IN_ADDR_T		http_dynip[MAX_HTTP_DYNDNS];
++	IN_ADDR_T		http_dynip[MAX_HTTP_DYNDNS][MAX_HOST_ADDR];
+ 	uint8_t			http_dyndns[MAX_HTTP_DYNDNS][64];
+ 	int8_t			http_use_ssl;
+ 	int8_t			https_force_secure_mode;
+diff --git a/module-webif.c b/module-webif.c
+index 5736eb977f09063c1306eeb8d5d278ecd73227b8..b457372955a4c88bc72ab4d4951857d11544c3da 100644
+--- a/module-webif.c
++++ b/module-webif.c
+@@ -10069,12 +10069,15 @@ static char *send_oscam_ghttp(struct templatevars * vars, struct uriparams * par
+ 
+ static int8_t check_httpip_locked(IN_ADDR_T addr)
+ {
+-	int8_t i = 0;
++	int8_t i, k;
+ 	// check all previously dyndns resolved addresses
+ 	for(i = 0; i < MAX_HTTP_DYNDNS; i++)
+ 	{
+-		if(IP_ISSET(cfg.http_dynip[i]) && IP_EQUAL(cfg.http_dynip[i], addr))
+-			{ return 1; }
++		for(k = 0; k < MAX_HOST_ADDR; k++)
++		{
++			if(IP_ISSET(cfg.http_dynip[i][k]) && IP_EQUAL(cfg.http_dynip[i][k], addr))
++				{ return 1; }
++		}
+ 	}
+ 	return 0;
+ }
+@@ -10085,7 +10088,8 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+ 	int8_t i;
+ 	bool need_resolve = false;
+ 	char hosts[MAX_HTTP_DYNDNS][64];
+-	IN_ADDR_T resolved[MAX_HTTP_DYNDNS];
++	IN_ADDR_T resolved[MAX_HTTP_DYNDNS][MAX_HOST_ADDR];
++	struct SOCKADDR list[MAX_HOST_ADDR];
+ 
+ 	SAFE_MUTEX_LOCK(&webif_dyndns_lock);
+ 	if(check_httpip_locked(addr))
+@@ -10125,14 +10129,17 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+ 	{
+ 		if(hosts[i][0])
+ 		{
+-			cs_resolve(hosts[i], &resolved[i], NULL, NULL);
+-			cs_log_dbg(D_TRACE, "WebIf: httpdyndns [%d] resolved %s to %s ", i, hosts[i], cs_inet_ntoa(resolved[i]));
++			int32_t k, n = cs_resolve_all(hosts[i], false, list, MAX_HOST_ADDR);
++			for(k = 0; k < n; k++)
++			{
++				resolved[i][k] = cs_sockaddr_ip(&list[k]);
++				cs_log_dbg(D_TRACE, "WebIf: httpdyndns [%d] resolved %s to %s ", i, hosts[i], cs_inet_ntoa(resolved[i][k]));
++			}
+ 		}
+ 	}
+ 
+ 	SAFE_MUTEX_LOCK(&webif_dyndns_lock);
+-	for(i = 0; i < MAX_HTTP_DYNDNS; i++)
+-		{ IP_ASSIGN(cfg.http_dynip[i], resolved[i]); }
++	memcpy(cfg.http_dynip, resolved, sizeof(cfg.http_dynip));
+ 	i = check_httpip_locked(addr);
+ 	SAFE_MUTEX_UNLOCK(&webif_dyndns_lock);
+ 
+diff --git a/oscam-client.c b/oscam-client.c
+index b15d89c560c93f08218138207c75ad791eb4bc2d..77a4714291bb606636095035d565c7d7fe6e0a9c 100644
+--- a/oscam-client.c
++++ b/oscam-client.c
+@@ -201,30 +201,29 @@ static void cs_fake_client(struct s_client *client, char *usr, int32_t uniq, IN_
+ 	cs_writeunlock(__func__, &fakeuser_lock);
+ }
+ 
+-/* Resolves the ip of the hostname of the specified account and saves it in account->dynip.
++/* Resolves the hostname of the specified account and saves its ip in account->dynip.
++   If it has several, the one of the client is taken if it is among them, otherwise the first one.
+    If the hostname is not configured, the ip is set to 0. */
+-static void cs_user_resolve(struct s_auth *account
+-#ifdef IPV6SUPPORT
+-, uint8_t ipv4force
+-#endif
+-)
++static void cs_user_resolve(struct s_auth *account, struct s_client *client)
+ {
+ 	if(account->dyndns)
+ 	{
+-		IN_ADDR_T lastip;
++		struct SOCKADDR list[MAX_HOST_ADDR];
++		IN_ADDR_T lastip, ip;
++		int32_t i;
++
+ 		IP_ASSIGN(lastip, account->dynip);
+-#ifdef IPV6SUPPORT
+-		if (ipv4force)
+-		{
+-			cs_resolve_v4(account->dyndns, &account->dynip, NULL, NULL);
+-		}
+-		else
+-		{
++		int32_t n = cs_resolve_all(account->dyndns, false, list, MAX_HOST_ADDR);
++#ifndef IPV6SUPPORT
++		if(!n)
++			{ set_null_ip(&account->dynip); }
+ #endif
+-			cs_resolve(account->dyndns, &account->dynip, NULL, NULL);
+-#ifdef IPV6SUPPORT
++		for(i = 0; i < n; i++)
++		{
++			ip = cs_sockaddr_ip(&list[i]);
++			if(i == 0 || IP_EQUAL(ip, client->ip))
++				{ IP_ASSIGN(account->dynip, ip); }
+ 		}
+-#endif
+ 		if(!IP_EQUAL(lastip, account->dynip))
+ 		{
+ 			cs_log("%s: resolved ip=%s", account->dyndns, cs_inet_ntoa(account->dynip));
+@@ -439,14 +438,7 @@ int32_t cs_auth_client(struct s_client *client, struct s_auth *account, const ch
+ 			if(IP_ISSET(client->ip) && account->dyndns)
+ 			{
+ 				if(!IP_EQUAL(client->ip, account->dynip))
+-#ifndef IPV6SUPPORT
+-					{ cs_user_resolve(account); }
+-#else
+-					{ cs_user_resolve(account, 0); }
+-				// fallback to ipv4 if ipv6 not matching
+-				if (!IP_EQUAL(client->ip, account->dynip))
+-					{ cs_user_resolve(account, 1); }
+-#endif
++					{ cs_user_resolve(account, client); }
+ 				if(!IP_EQUAL(client->ip, account->dynip))
+ 				{
+ 					cs_add_violation(client, account->usr);
+diff --git a/oscam-net.c b/oscam-net.c
+index 5d80c3757b3df48fa7dd027789d80c0f5779d29b..545ee66d193e3bb2faff4ba7a7dfd15673064381 100644
+--- a/oscam-net.c
++++ b/oscam-net.c
+@@ -158,13 +158,6 @@ void cs_resolve(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, sock
+ #endif
+ }
+ 
+-#ifdef IPV6SUPPORT
+-void cs_resolve_v4(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len)
+-{
+-	cs_getIPv6fromHost(hostname, ip, sock, sa_len, 1);
+-}
+-#endif
+-
+ #ifdef IPV6SUPPORT
+ int32_t cs_in6addr_equal(struct in6_addr *a1, struct in6_addr *a2)
+ {
+diff --git a/oscam-net.h b/oscam-net.h
+index 1bde282c10ef5063b90c2779147e19b1e02b9202..af4f66e21f662736321b12687033cd328374fbe0 100644
+--- a/oscam-net.h
++++ b/oscam-net.h
+@@ -30,9 +30,6 @@ char *cs_inet_ntoa(IN_ADDR_T addr);
+ void cs_inet_addr(char *txt, IN_ADDR_T *out);
+ int32_t cs_resolve_all(const char *hostname, bool ipv4only, struct SOCKADDR *list, int32_t max);
+ void cs_resolve(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
+-#ifdef IPV6SUPPORT
+-void cs_resolve_v4(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
+-#endif
+ IN_ADDR_T get_null_ip(void);
+ void set_null_ip(IN_ADDR_T *ip);
+ void set_localhost_ip(IN_ADDR_T *ip);

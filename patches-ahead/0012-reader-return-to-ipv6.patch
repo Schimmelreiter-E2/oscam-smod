@@ -1,0 +1,96 @@
+Subject: reader: go back to IPv6 after it has failed
+
+A reader stays on the address that works. If IPv6 fails for a short time,
+it would stay on IPv4 for as long as that works, even if IPv4 only
+reaches the server through a port mapper or a carrier's NAT.
+
+A TCP reader that uses IPv4 because IPv6 failed now tries IPv6 again with
+the first new connection it makes 5 minutes later (IPV6_RETRY_FIRST). An
+existing connection is left alone. If IPv6 fails again, the time until the
+next try doubles, up to one day (IPV6_RETRY_MAX): a name can have an IPv6
+address where the server never answers, such as that of a router whose
+IPv4 port is forwarded to the server.
+---
+ globals.h      |  4 ++++
+ oscam-reader.c | 42 ++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 46 insertions(+)
+
+diff --git a/globals.h b/globals.h
+index b4aa40b074a080d96d96734da530947efbbb1d6d..b8e4dcf8e2acc8ddb7cd00f2625705d7808a437f 100644
+--- a/globals.h
++++ b/globals.h
+@@ -1846,6 +1846,10 @@ struct s_reader										// contains device info, reader info and card info
+ 	struct SOCKADDR	addr_list[MAX_HOST_ADDR];		// addresses of the server
+ 	uint8_t			addr_count;
+ 	uint8_t			addr_pos;						// the one in use
++#ifdef IPV6SUPPORT
++	time_t			ipv6_failed;					// when the reader had to use IPv4 because IPv6 failed
++	int32_t			ipv6_retry;						// seconds after that until IPv6 is tried again, 0 = IPv6 works
++#endif
+ 	time_t			udp_wait;						// udp: time of the first request without an answer since then
+ 	struct timeb	tcp_block_connect_till;			// time tcp connect ist blocked
+ 	int32_t			tcp_block_delay;				// incrementing block time
+diff --git a/oscam-reader.c b/oscam-reader.c
+index e474f2769325f0809950bfb3a1aee1dd80333ea5..221d72029f086feefed8e58e7db1c4056feb34de 100644
+--- a/oscam-reader.c
++++ b/oscam-reader.c
+@@ -1005,6 +1005,22 @@ static int32_t connect_address(struct s_reader *rdr)
+ 	return client->udp_fd;
+ }
+ 
++#ifdef IPV6SUPPORT
++// A reader that uses IPv4 because IPv6 failed tries IPv6 again with the first new connection
++// after this many seconds. The time doubles with every such try that fails, up to the maximum.
++#ifndef IPV6_RETRY_FIRST
++#define IPV6_RETRY_FIRST 300
++#endif
++#ifndef IPV6_RETRY_MAX
++#define IPV6_RETRY_MAX 86400
++#endif
++
++static bool reader_address_is_ipv6(struct s_reader *rdr, int32_t pos)
++{
++	return ((struct sockaddr *)&rdr->addr_list[pos])->sa_family == AF_INET6;
++}
++#endif
++
+ int32_t network_tcp_connection_open(struct s_reader *rdr)
+ {
+ 	if(!rdr || !rdr->client) { return -1; }
+@@ -1041,10 +1057,36 @@ int32_t network_tcp_connection_open(struct s_reader *rdr)
+ 		return -1;
+ 	}
+ 
++#ifdef IPV6SUPPORT
++	bool ipv6_tried = false, ipv6_again = false;
++	if(rdr->typ != R_CAMD35 && rdr->ipv6_retry && reader_address_is_ipv6(rdr, 0) && !reader_address_is_ipv6(rdr, rdr->addr_pos)
++		&& llabs(time(NULL) - rdr->ipv6_failed) >= rdr->ipv6_retry)
++	{
++		ipv6_again = true;
++		set_reader_address(rdr, 0); // the IPv6 addresses come first
++	}
++#endif
++
+ 	// Try every address of the server once, starting with the one that worked last
+ 	for(i = 0; i < rdr->addr_count; i++)
+ 	{
+ 		handle = connect_address(rdr);
++#ifdef IPV6SUPPORT
++		if(reader_address_is_ipv6(rdr, rdr->addr_pos))
++		{
++			ipv6_tried = true;
++			if(handle >= 0)
++				{ rdr->ipv6_retry = 0; }
++		}
++		else if(handle >= 0 && ipv6_tried) // only IPv4 works
++		{
++			rdr->ipv6_failed = time(NULL);
++			if(!rdr->ipv6_retry)
++				{ rdr->ipv6_retry = IPV6_RETRY_FIRST; }
++			else if(ipv6_again)
++				{ rdr->ipv6_retry = (rdr->ipv6_retry < IPV6_RETRY_MAX / 2) ? rdr->ipv6_retry * 2 : IPV6_RETRY_MAX; }
++		}
++#endif
+ 		if(handle >= 0)
+ 			{ return handle; }
+ 		set_reader_address(rdr, (rdr->addr_pos + 1) % rdr->addr_count);
