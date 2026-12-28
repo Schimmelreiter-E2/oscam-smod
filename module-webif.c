@@ -2800,6 +2800,10 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
 
 	// IPv4 force
 	tpl_addVar(vars, TPLADD, "IPV4FORCE", (rdr->ipv4force == 1) ? "checked" : "");
+#ifdef IPV6SUPPORT
+	// IPv6 force
+	tpl_addVar(vars, TPLADD, "IPV6FORCE", (rdr->ipv6force == 1) ? "checked" : "");
+#endif
 
 	// Fallback
 	tpl_addVar(vars, TPLADD, "FALLBACKCHECKED", (rdr->fallback == 1) ? "checked" : "");
@@ -10065,12 +10069,15 @@ static char *send_oscam_ghttp(struct templatevars * vars, struct uriparams * par
 
 static int8_t check_httpip_locked(IN_ADDR_T addr)
 {
-	int8_t i = 0;
+	int8_t i, k;
 	// check all previously dyndns resolved addresses
 	for(i = 0; i < MAX_HTTP_DYNDNS; i++)
 	{
-		if(IP_ISSET(cfg.http_dynip[i]) && IP_EQUAL(cfg.http_dynip[i], addr))
-			{ return 1; }
+		for(k = 0; k < MAX_HOST_ADDR; k++)
+		{
+			if(IP_ISSET(cfg.http_dynip[i][k]) && IP_EQUAL(cfg.http_dynip[i][k], addr))
+				{ return 1; }
+		}
 	}
 	return 0;
 }
@@ -10081,7 +10088,8 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
 	int8_t i;
 	bool need_resolve = false;
 	char hosts[MAX_HTTP_DYNDNS][64];
-	IN_ADDR_T resolved[MAX_HTTP_DYNDNS];
+	IN_ADDR_T resolved[MAX_HTTP_DYNDNS][MAX_HOST_ADDR];
+	struct SOCKADDR list[MAX_HOST_ADDR];
 
 	SAFE_MUTEX_LOCK(&webif_dyndns_lock);
 	if(check_httpip_locked(addr))
@@ -10121,15 +10129,17 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
 	{
 		if(hosts[i][0])
 		{
-			// a name can have several addresses: take the one the request comes from if it is among them
-			cs_resolve_rr(hosts[i], &addr, 0, &resolved[i], NULL, NULL);
-			cs_log_dbg(D_TRACE, "WebIf: httpdyndns [%d] resolved %s to %s ", i, hosts[i], cs_inet_ntoa(resolved[i]));
+			int32_t k, n = cs_resolve_all(hosts[i], false, list, MAX_HOST_ADDR);
+			for(k = 0; k < n; k++)
+			{
+				resolved[i][k] = cs_sockaddr_ip(&list[k]);
+				cs_log_dbg(D_TRACE, "WebIf: httpdyndns [%d] resolved %s to %s ", i, hosts[i], cs_inet_ntoa(resolved[i][k]));
+			}
 		}
 	}
 
 	SAFE_MUTEX_LOCK(&webif_dyndns_lock);
-	for(i = 0; i < MAX_HTTP_DYNDNS; i++)
-		{ IP_ASSIGN(cfg.http_dynip[i], resolved[i]); }
+	memcpy(cfg.http_dynip, resolved, sizeof(cfg.http_dynip));
 	i = check_httpip_locked(addr);
 	SAFE_MUTEX_UNLOCK(&webif_dyndns_lock);
 

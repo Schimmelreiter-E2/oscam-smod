@@ -752,155 +752,74 @@ void casc_check_dcw(struct s_reader *reader, int32_t idx, int32_t rc, uint8_t *c
 	cl->pending = pending;
 }
 
-// seconds after which a reader that had to move on to another address of its server starts
-// with the first (preferred) address again when it builds up a new connection
-#ifndef ADDR_RETRY_FIRST
-#define ADDR_RETRY_FIRST 300
-#endif
+// Use address number pos of the server from now on
+static void set_reader_address(struct s_reader *rdr, int32_t pos)
+{
+	struct s_client *cl = rdr->client;
+	IN_ADDR_T ip = cs_sockaddr_ip(&rdr->addr_list[pos]);
+	in_port_t port = SIN_GET_PORT(cl->udp_sa);
 
-// If the first address fails again when it is tried again, the time until the next try doubles,
-// up to this. A server name can have an address where the server never answers (the IPv6
-// address of a router whose IPv4 address is forwarded to the server): trying it costs every
-// new connection a connect timeout.
-#ifndef ADDR_RETRY_MAX
-#define ADDR_RETRY_MAX 86400
-#endif
+	if(!IP_EQUAL(cl->ip, ip))
+		{ cs_log("%s: using ip=%s (address %d of %d)", rdr->device, cs_inet_ntoa(ip), pos + 1, rdr->addr_count); }
 
-// seconds a udp reader waits for the first answer from an address before it tries the next one
-#ifndef ADDR_UDP_TRY
-#define ADDR_UDP_TRY 5
+	rdr->addr_pos = pos;
+	IP_ASSIGN(cl->ip, ip);
+	cl->udp_sa = rdr->addr_list[pos];
+	cl->udp_sa_len = sizeof(struct sockaddr_in);
+#ifdef IPV6SUPPORT
+	if(((struct sockaddr *)&cl->udp_sa)->sa_family == AF_INET6)
+		{ cl->udp_sa_len = sizeof(struct sockaddr_in6); }
 #endif
-
-enum { ADDR_KEEP, ADDR_NEXT, ADDR_FIRST };
+	IP_ASSIGN(SIN_GET_ADDR(cl->udp_sa), cl->ip);
+	SIN_GET_PORT(cl->udp_sa) = port; // must not reset the port of a reader that is in use
+}
 
 /*
- * Resolves the address of the server of a reader. A server name can have several addresses
- * (IPv6 before IPv4):
- *   ADDR_KEEP  the one in use is kept as long as the name still resolves to it, otherwise
- *              the first one is taken
- *   ADDR_NEXT  the address following the one in use is taken (round robin)
- *   ADDR_FIRST the first one is taken
- * Returns the position (1 = first) of the address or 0 if there is none.
+ * Resolves the addresses of the server. The one in use is kept if the server still has it,
+ * otherwise the first one is taken.
  */
-static int32_t host_resolve(struct s_reader *rdr, int32_t mode)
+int32_t hostResolve(struct s_reader *rdr)
 {
-	static const char *const txt[] = { "resolved", "next address", "first address" };
 	struct s_client *cl = rdr->client;
+	struct SOCKADDR list[MAX_HOST_ADDR];
+	int32_t i, pos = 0;
 
 	if(!cl) { return 0; }
 
-	IN_ADDR_T last_ip;
-	IP_ASSIGN(last_ip, cl->ip);
-	in_port_t port = SIN_GET_PORT(cl->udp_sa);
-
-	if(mode == ADDR_NEXT)
+	int32_t n = cs_resolve_all(rdr->device, rdr->ipv4force, list, MAX_HOST_ADDR);
+#ifdef IPV6SUPPORT
+	if(n && rdr->ipv6force && !rdr->ipv4force) // only use the IPv6 addresses, they come first
 	{
-		rdr->addr_failed = time(NULL);
-		if(rdr->addr_pos <= 1) // it is the first address that failed
+		for(i = 0; i < n && ((struct sockaddr *)&list[i])->sa_family == AF_INET6; i++) { ; }
+		n = i;
+		if(!n)
+			{ rdr_log(rdr, "ipv6force: no usable IPv6 address for %s", rdr->device); }
+	}
+#endif
+	if(n)
+	{
+		memcpy(rdr->addr_list, list, n * sizeof(list[0]));
+		rdr->addr_count = n;
+		for(i = 0; i < n; i++)
 		{
-			if(!rdr->addr_retry)
-				{ rdr->addr_retry = ADDR_RETRY_FIRST; }
-			else if(rdr->addr_probe) // and it failed again when it got its new chance
-				{ rdr->addr_retry = (rdr->addr_retry < ADDR_RETRY_MAX / 2) ? rdr->addr_retry * 2 : ADDR_RETRY_MAX; }
+			IN_ADDR_T ip = cs_sockaddr_ip(&list[i]);
+			if(IP_EQUAL(ip, cl->ip))
+				{ pos = i; break; }
 		}
 	}
-	rdr->addr_probe = (mode == ADDR_FIRST);
-
-	// a reader keeps using the last known addresses of its server for as long as the name can't be resolved
-	int32_t flags = RESOLVE_KEEP | (mode == ADDR_NEXT ? RESOLVE_NEXT : 0) | (rdr->ipv4force ? RESOLVE_IPV4ONLY : 0);
-	int32_t pos = cs_resolve_rr(rdr->device, (mode == ADDR_FIRST) ? NULL : &cl->ip, flags, &cl->ip, &cl->udp_sa, &cl->udp_sa_len);
+	else
+	{
 #ifndef IPV6SUPPORT
-	if(!pos)
-		{ set_null_ip(&cl->ip); }
+		rdr->addr_count = 0;
+		set_null_ip(&cl->ip);
 #endif
-	IP_ASSIGN(SIN_GET_ADDR(cl->udp_sa), cl->ip);
-	SIN_GET_PORT(cl->udp_sa) = port; // resolving must not reset the port of a reader that is in use
-
-	if(!IP_EQUAL(cl->ip, last_ip))
-	{
-		cs_log("%s: %s ip=%s", rdr->device, txt[mode], cs_inet_ntoa(cl->ip));
-		rdr->addr_wait = 0; // this address has not been asked anything yet
-		rdr->addr_answered = 0;
+		pos = rdr->addr_pos; // the last known address is kept
 	}
 
-	if(!IP_ISSET(cl->ip)) { return 0; }
+	if(rdr->addr_count)
+		{ set_reader_address(rdr, pos); }
 
-	if(!pos) { pos = 1; }
-	if(mode == ADDR_NEXT && pos <= rdr->addr_pos) // through with all addresses
-		{ rdr->addr_round = 1; }
-	rdr->addr_pos = pos;
-
-	return pos;
-}
-
-int32_t hostResolve(struct s_reader *rdr)
-{
-	return host_resolve(rdr, ADDR_KEEP);
-}
-
-// The address in use does not work: move on to the next address of the server
-int32_t hostResolveNext(struct s_reader *rdr)
-{
-	return host_resolve(rdr, ADDR_NEXT);
-}
-
-// The address in use works: the reader is connected to it or got an answer from it
-static void addr_works(struct s_reader *rdr)
-{
-	if(rdr->addr_pos <= 1) // the first address is fine (again)
-		{ rdr->addr_retry = 0; }
-	rdr->addr_probe = 0;
-}
-
-/*
- * A reader without a connection (udp) only learns from missing answers that an address does
- * not work. reader_addr_sent() is told about every request that needs an answer,
- * reader_addr_answered() about every answer, and reader_addr_silent() says when it is time
- * to try the next address: an address that has not answered at all yet gets ADDR_UDP_TRY
- * seconds, one that has answered before gets reconnecttimeout. Once all addresses were tried
- * without an answer, the server is down rather than an address wrong, and there is no hurry.
- */
-void reader_addr_sent(struct s_reader *rdr)
-{
-	if(!rdr->addr_wait)
-		{ rdr->addr_wait = time(NULL); }
-}
-
-void reader_addr_answered(struct s_reader *rdr)
-{
-	rdr->addr_wait = 0;
-	rdr->addr_answered = 1;
-	rdr->addr_round = 0;
-	addr_works(rdr);
-}
-
-int32_t reader_addr_silent(struct s_reader *rdr)
-{
-	int32_t wait = rdr->tcp_rto;
-
-	if(!rdr->addr_wait)
-		{ return 0; }
-
-	if(rdr->addr_answered)
-	{
-		if(!wait) // no reconnecttimeout
-			{ return 0; }
-	}
-	else if(rdr->addr_round)
-	{
-		if(!wait)
-			{ wait = DEFAULT_TCP_RECONNECT_TIMEOUT; }
-	}
-	else if(!wait || wait > ADDR_UDP_TRY)
-	{
-		wait = ADDR_UDP_TRY;
-	}
-
-	if(llabs(time(NULL) - rdr->addr_wait) <= wait)
-		{ return 0; }
-
-	rdr->addr_wait = 0; // the next request starts a new wait
-	return 1;
+	return IP_ISSET(cl->ip);
 }
 
 void clear_block_delay(struct s_reader *rdr)
@@ -945,63 +864,11 @@ int32_t is_connect_blocked(struct s_reader *rdr)
 	return blocked;
 }
 
-// The address in use failed. If the server has another address, that one is tried next and
-// retry is returned (-2: failed quickly, -3: timed out). The connect is only blocked for a
-// while after all addresses have failed.
-static int32_t connect_failed(struct s_reader *rdr, int32_t retry)
+// Connects to the address of the server that is in use
+static int32_t connect_address(struct s_reader *rdr)
 {
-	if(hostResolveNext(rdr) > 1)
-		{ return retry; }
-
-	block_connect(rdr);
-	return -1;
-}
-
-static int32_t tcp_connection_open(struct s_reader *rdr)
-{
-	if(!rdr || !rdr->client) { return -1; }
 	struct s_client *client = rdr->client;
 	struct SOCKADDR loc_sa;
-
-	// If no address is currently resolved, honor backoff before retrying DNS.
-	if(!IP_ISSET(client->ip) && is_connect_blocked(rdr))
-	{
-		return -1;
-	}
-
-	memset((char *)&client->udp_sa, 0, sizeof(client->udp_sa));
-
-	IN_ADDR_T last_ip;
-	IP_ASSIGN(last_ip, client->ip);
-
-	// A new connection normally sticks to the address that worked last. Some time after an
-	// address has failed, the first (preferred) address of the server gets a new chance.
-	int32_t mode = ADDR_KEEP;
-	if(rdr->addr_failed && llabs(time(NULL) - rdr->addr_failed) >= (rdr->addr_retry ? rdr->addr_retry : ADDR_RETRY_FIRST))
-	{
-		rdr->addr_failed = 0;
-		mode = ADDR_FIRST;
-	}
-
-	if(!host_resolve(rdr, mode))
-	{
-		block_connect(rdr);
-		return -1;
-	}
-
-	if(!IP_EQUAL(last_ip, client->ip)) // clean blocking delay on ip change:
-		{ clear_block_delay(rdr); }
-
-	if(is_connect_blocked(rdr)) // inside of blocking delay, do not connect!
-	{
-		return -1;
-	}
-
-	if(client->reader->r_port <= 0)
-	{
-		rdr_log(client->reader, "invalid port %d for server %s", client->reader->r_port, client->reader->device);
-		return -1;
-	}
 
 	client->is_udp = (rdr->typ == R_CAMD35);
 
@@ -1026,7 +893,7 @@ static int32_t tcp_connection_open(struct s_reader *rdr)
 	{
 		rdr_log(rdr, "Socket creation failed (errno=%d %s)", errno, strerror(errno));
 		client->udp_fd = 0;
-		return connect_failed(rdr, -2);
+		return -1;
 	}
 
 	set_socket_priority(client->udp_fd, cfg.netprio);
@@ -1042,7 +909,6 @@ static int32_t tcp_connection_open(struct s_reader *rdr)
 		rdr_log(rdr, "setsockopt failed (errno=%d: %s)", errno, strerror(errno));
 		close(client->udp_fd);
 		client->udp_fd = 0;
-		block_connect(rdr);
 		return -1;
 	}
 
@@ -1064,7 +930,6 @@ static int32_t tcp_connection_open(struct s_reader *rdr)
 		rdr_log(rdr, "bind failed (errno=%d %s)", errno, strerror(errno));
 		close(client->udp_fd);
 		client->udp_fd = 0;
-		block_connect(rdr);
 		return -1;
 	}
 
@@ -1119,11 +984,10 @@ static int32_t tcp_connection_open(struct s_reader *rdr)
 		}
 		if(r != 0)
 		{
-			bool timed_out = (errno == ETIMEDOUT);
 			rdr_log(rdr, "connect failed: %s", strerror(errno));
 			close(client->udp_fd);
 			client->udp_fd = 0;
-			return connect_failed(rdr, timed_out ? -3 : -2);
+			return -1;
 		}
 	}
 
@@ -1131,7 +995,6 @@ static int32_t tcp_connection_open(struct s_reader *rdr)
 
 	setTCPTimeouts(client->udp_fd);
 	clear_block_delay(rdr);
-	addr_works(rdr);
 	client->last = client->login = time((time_t *)0);
 	client->last_caid = NO_CAID_VALUE;
 	client->last_provid = NO_PROVID_VALUE;
@@ -1144,15 +1007,51 @@ static int32_t tcp_connection_open(struct s_reader *rdr)
 
 int32_t network_tcp_connection_open(struct s_reader *rdr)
 {
-	int32_t i, timeouts = 0, handle = -2;
+	if(!rdr || !rdr->client) { return -1; }
+	struct s_client *client = rdr->client;
+	int32_t i, handle;
 
-	// If an address of the server fails and there is another one left, that one is tried right
-	// away. As every timeout blocks the reader for 3 seconds, this ends after the third one and
-	// continues with the next call.
-	for(i = 0; i < 16 && (handle == -2 || (handle == -3 && ++timeouts < 3)); i++)
-		{ handle = tcp_connection_open(rdr); }
+	// If no address is currently resolved, honor backoff before retrying DNS.
+	if(!IP_ISSET(client->ip) && is_connect_blocked(rdr))
+	{
+		return -1;
+	}
 
-	return (handle < 0) ? -1 : handle;
+	memset((char *)&client->udp_sa, 0, sizeof(client->udp_sa));
+
+	IN_ADDR_T last_ip;
+	IP_ASSIGN(last_ip, client->ip);
+	if(!hostResolve(rdr))
+	{
+		block_connect(rdr);
+		return -1;
+	}
+
+	if(!IP_EQUAL(last_ip, client->ip)) // clean blocking delay on ip change:
+		{ clear_block_delay(rdr); }
+
+	if(is_connect_blocked(rdr)) // inside of blocking delay, do not connect!
+	{
+		return -1;
+	}
+
+	if(client->reader->r_port <= 0)
+	{
+		rdr_log(client->reader, "invalid port %d for server %s", client->reader->r_port, client->reader->device);
+		return -1;
+	}
+
+	// Try every address of the server once, starting with the one that worked last
+	for(i = 0; i < rdr->addr_count; i++)
+	{
+		handle = connect_address(rdr);
+		if(handle >= 0)
+			{ return handle; }
+		set_reader_address(rdr, (rdr->addr_pos + 1) % rdr->addr_count);
+	}
+
+	block_connect(rdr); // none of them works. Block connect for a while
+	return -1;
 }
 
 void network_tcp_connection_close(struct s_reader *reader, char *reason)
@@ -1203,28 +1102,27 @@ void network_tcp_connection_close(struct s_reader *reader, char *reason)
 #endif
 }
 
-// The server of a reader without a connection (udp) is asked at another address from now on:
-// closes the socket, the next request opens one for the new address. The requests that wait
-// for an answer are kept, the one that is about to be sent is among them.
-void network_udp_address_change(struct s_reader *reader)
+// The address in use of a udp server does not work: the next request opens a socket for the next one
+void network_udp_next_address(struct s_reader *reader)
 {
 	struct s_client *cl = reader->client;
-	if(!cl) { return; }
 
 	if(cl->udp_fd)
 	{
-		rdr_log(reader, "disconnected: reason ip change");
 		close(cl->udp_fd);
 		cl->udp_fd = 0;
 		cl->pfd = 0;
 	}
-
 	reader->tcp_connected = 0;
+	reader->udp_wait = 0;
 #ifdef CS_CACHEEX_AIO
 #if defined(MODULE_CAMD35) || defined(MODULE_CAMD35_TCP)
 	cl->c35_extmode = 0;
 #endif
 #endif
+
+	if(reader->addr_count)
+		{ set_reader_address(reader, (reader->addr_pos + 1) % reader->addr_count); }
 }
 
 int32_t casc_process_ecm(struct s_reader *reader, ECM_REQUEST *er)

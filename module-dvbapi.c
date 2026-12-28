@@ -5360,16 +5360,18 @@ int32_t dvbapi_net_init_listenfd(void)
 {
 	int32_t listenfd;
 	struct SOCKADDR servaddr;
-
-	// an IPv4 socket and address on a system without IPv6
 	socklen_t servaddr_len = cs_sockaddr(&servaddr, &cfg.dvbapi_srvip, (uint16_t)dvbapi_listenport_active);
+
+	if(!servaddr_len)
+	{
+		cs_log("dvbapi: cannot bind configured IPv6 address %s without IPv6 support", cs_inet_ntoa(cfg.dvbapi_srvip));
+		return 0;
+	}
 
 	if((listenfd = cs_socket(SOCK_STREAM, 0)) < 0)
 	{
 		return 0;
 	}
-
-	set_socket_dualstack(listenfd);
 
 	int32_t opt = 1;
 	setsockopt(listenfd, SOL_SOCKET, SO_REUSEADDR, (void *)&opt, sizeof(opt));
