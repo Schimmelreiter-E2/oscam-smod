@@ -10075,7 +10075,7 @@ static int8_t check_httpip_locked(IN_ADDR_T addr)
 	{
 		for(k = 0; k < MAX_HOST_ADDR; k++)
 		{
-			if(IP_ISSET(cfg.http_dynip[i][k]) && IP_EQUAL(cfg.http_dynip[i][k], addr))
+			if(IP_ISSET(cfg.http_dynip[i][k]) && cs_ip_in_prefix(cfg.http_dynip[i][k], addr, cfg.http_dynprefix[i]))
 				{ return 1; }
 		}
 	}
@@ -10088,6 +10088,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
 	int8_t i;
 	bool need_resolve = false;
 	char hosts[MAX_HTTP_DYNDNS][64];
+	uint8_t prefix[MAX_HTTP_DYNDNS];
 	IN_ADDR_T resolved[MAX_HTTP_DYNDNS][MAX_HOST_ADDR];
 	struct SOCKADDR list[MAX_HOST_ADDR];
 
@@ -10109,6 +10110,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
 		{ return 0; }
 
 	memset(hosts, 0, sizeof(hosts));
+	memset(prefix, 128, sizeof(prefix));
 	memset(resolved, 0, sizeof(resolved));
 
 	cs_readlock(__func__, &http_lock);
@@ -10129,6 +10131,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
 	{
 		if(hosts[i][0])
 		{
+			prefix[i] = cs_host_prefix(hosts[i]);
 			int32_t k, n = cs_resolve_keep(hosts[i], false, list);
 			for(k = 0; k < n; k++)
 			{
@@ -10140,6 +10143,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
 
 	SAFE_MUTEX_LOCK(&webif_dyndns_lock);
 	memcpy(cfg.http_dynip, resolved, sizeof(cfg.http_dynip));
+	memcpy(cfg.http_dynprefix, prefix, sizeof(cfg.http_dynprefix));
 	i = check_httpip_locked(addr);
 	SAFE_MUTEX_UNLOCK(&webif_dyndns_lock);
 

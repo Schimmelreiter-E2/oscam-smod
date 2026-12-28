@@ -2361,6 +2361,7 @@ struct s_config
 	struct s_ip		*http_allowed;
 	int8_t			http_readonly;
 	IN_ADDR_T		http_dynip[MAX_HTTP_DYNDNS][MAX_HOST_ADDR];
+	uint8_t			http_dynprefix[MAX_HTTP_DYNDNS];	// IPv6 prefix length that has to match
 	uint8_t			http_dyndns[MAX_HTTP_DYNDNS][64];
 	int8_t			http_use_ssl;
 	int8_t			https_force_secure_mode;

@@ -593,12 +593,16 @@ http web interface connections allowed, default:127.0.0.1,192.168.0.0-192.168.25
  example: httpallowed = 127.0.0.1,192.168.0.0-192.168.255.255
 .RE
 .PP
-\fBhttpdyndns\fP = \fBhostname[,hostname][,hostname]\fP
+\fBhttpdyndns\fP = \fBhostname[/prefix][,hostname[/prefix]][,hostname[/prefix]]\fP
 .RS 3n
 http web interface connections allowed, default:none
 
+IPv6: every address in the same /64 as the hostname is allowed. Another prefix
+length (32 to 128) can be set, /128 allows only the exact address.
+
  example: httpdyndns = host.example.com
           httpdyndns = host1.example.com,host2.example.com
+          httpdyndns = host1.example.com/56,host2.example.com/128
 .RE
 .PP
 \fBhttpsavefullcfg\fP = \fB0\fP|\fB1\fP

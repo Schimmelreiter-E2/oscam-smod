@@ -27,9 +27,12 @@ description of user account
 1 = account disabled, default:0
 .RE
 .PP
-\fBhostname\fP = \fBhostname\fP
+\fBhostname\fP = \fBhostname[/prefix]\fP
 .RS 3n
 host from which user connection is allowed
+
+IPv6: every address in the same /64 as the hostname is allowed. Another prefix
+length (32 to 128) can be set, /128 allows only the exact address.
 .RE
 .PP
 \fBexpdate\fP = \fB<year>-<month>-<day>\fP|\fB<year>/<month>/<day>\fP

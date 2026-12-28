@@ -421,11 +421,15 @@ DESCRIPTIONS
 
 	   example: httpallowed = 127.0.0.1,192.168.0.0-192.168.255.255
 
-       httpdyndns = hostname[,hostname][,hostname]
+       httpdyndns = hostname[/prefix][,hostname[/prefix]][,hostname[/prefix]]
 	  http web interface connections allowed, default:none
+
+	  IPv6: every address in the same /64 as the hostname is allowed. Another
+	  prefix length (32 to 128) can be set, /128 allows only the exact address.
 
 	   example: httpdyndns = host.example.com
 		    httpdyndns = host1.example.com,host2.example.com
+		    httpdyndns = host1.example.com/56,host2.example.com/128
 
        httpsavefullcfg = 0|1
 	  write config:

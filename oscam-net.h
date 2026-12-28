@@ -31,6 +31,8 @@ void cs_inet_addr(char *txt, IN_ADDR_T *out);
 int32_t cs_resolve_all(const char *hostname, bool ipv4only, struct SOCKADDR *list, int32_t max);
 int32_t cs_resolve_keep(const char *hostname, bool keep, struct SOCKADDR *list);
 void cs_resolve_used(const char *hostname);
+uint8_t cs_host_prefix(const char *entry);
+bool cs_ip_in_prefix(IN_ADDR_T a, IN_ADDR_T b, uint8_t prefix);
 void cs_resolve(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
 IN_ADDR_T get_null_ip(void);
 void set_null_ip(IN_ADDR_T *ip);
