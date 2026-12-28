@@ -272,7 +272,7 @@ index d19938136625f0f0f99ae7a873f9c82eeaef55d9..fc90c940e57814310de1926b19cc6694
  		break
  	;;
 diff --git a/globals.h b/globals.h
-index 1c4be253dc9f105585eef71f54b7952d98a45ef9..f42f1aba2e293591bf8a5469b2932cefa724add0 100644
+index 192b6ffb24acb33c8f2deed78fe5378209aaee7c..8acd9505cc0be5ae843d910c6fcbbbe79ba76371 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -368,26 +368,35 @@
@@ -316,7 +316,7 @@ index 1c4be253dc9f105585eef71f54b7952d98a45ef9..f42f1aba2e293591bf8a5469b2932cef
  #ifndef CS_LOGFILE
  #define CS_LOGFILE				"/var/log/oscam.log"
 diff --git a/module-webif.c b/module-webif.c
-index 3a93a9d847ed701ba7f8507b8ffa596e81e82dc3..01fcbdc0792ec9289671af8ad530b77f8bd59738 100644
+index 5185c5da08988c5ad8a5fd6daf75413ed739c028..3cec8e966103d2fe25afb60963372029453ef625 100644
 --- a/module-webif.c
 +++ b/module-webif.c
 @@ -6917,7 +6917,7 @@ static char *send_oscam_status(struct templatevars * vars, struct uriparams * pa
@@ -328,7 +328,7 @@ index 3a93a9d847ed701ba7f8507b8ffa596e81e82dc3..01fcbdc0792ec9289671af8ad530b77f
  
  	if(!apicall && cfg.http_showcacheexinfo == 1 && config_enabled(CS_CACHEEX))
  	{
-@@ -10962,6 +10962,9 @@ static int32_t process_request(FILE * f, IN_ADDR_T in)
+@@ -10966,6 +10966,9 @@ static int32_t process_request(FILE * f, IN_ADDR_T in)
  			tpl_addVar(vars, TPLADD, "WIKIINTERNALVAR", "");
  #endif
  			tpl_addVar(vars, TPLADD, "CS_VERSION", CS_VERSION);
