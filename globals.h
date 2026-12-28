@@ -1860,6 +1860,8 @@ struct s_reader										// contains device info, reader info and card info
 	int32_t			ipv6_retry;						// seconds after that until IPv6 is tried again, 0 = IPv6 works
 #endif
 	time_t			udp_wait;						// udp: time of the first request without an answer since then
+	uint8_t			udp_answered;					// udp: the address in use has answered
+	uint8_t			udp_tried;						// udp: addresses given up since the last answer
 	struct timeb	tcp_block_connect_till;			// time tcp connect ist blocked
 	int32_t			tcp_block_delay;				// incrementing block time
 	time_t			last_g;							// get (if last_s-last_g>tcp_rto - reconnect )
