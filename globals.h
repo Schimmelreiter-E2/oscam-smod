@@ -1855,6 +1855,10 @@ struct s_reader										// contains device info, reader info and card info
 	struct SOCKADDR	addr_list[MAX_HOST_ADDR];		// addresses of the server
 	uint8_t			addr_count;
 	uint8_t			addr_pos;						// the one in use
+#ifdef IPV6SUPPORT
+	time_t			ipv6_failed;					// when the reader had to use IPv4 because IPv6 failed
+	int32_t			ipv6_retry;						// seconds after that until IPv6 is tried again, 0 = IPv6 works
+#endif
 	time_t			udp_wait;						// udp: time of the first request without an answer since then
 	struct timeb	tcp_block_connect_till;			// time tcp connect ist blocked
 	int32_t			tcp_block_delay;				// incrementing block time

@@ -1005,6 +1005,22 @@ static int32_t connect_address(struct s_reader *rdr)
 	return client->udp_fd;
 }
 
+#ifdef IPV6SUPPORT
+// A reader that uses IPv4 because IPv6 failed tries IPv6 again with the first new connection
+// after this many seconds. The time doubles with every such try that fails, up to the maximum.
+#ifndef IPV6_RETRY_FIRST
+#define IPV6_RETRY_FIRST 300
+#endif
+#ifndef IPV6_RETRY_MAX
+#define IPV6_RETRY_MAX 86400
+#endif
+
+static bool reader_address_is_ipv6(struct s_reader *rdr, int32_t pos)
+{
+	return ((struct sockaddr *)&rdr->addr_list[pos])->sa_family == AF_INET6;
+}
+#endif
+
 int32_t network_tcp_connection_open(struct s_reader *rdr)
 {
 	if(!rdr || !rdr->client) { return -1; }
@@ -1041,10 +1057,36 @@ int32_t network_tcp_connection_open(struct s_reader *rdr)
 		return -1;
 	}
 
+#ifdef IPV6SUPPORT
+	bool ipv6_tried = false, ipv6_again = false;
+	if(rdr->typ != R_CAMD35 && rdr->ipv6_retry && reader_address_is_ipv6(rdr, 0) && !reader_address_is_ipv6(rdr, rdr->addr_pos)
+		&& llabs(time(NULL) - rdr->ipv6_failed) >= rdr->ipv6_retry)
+	{
+		ipv6_again = true;
+		set_reader_address(rdr, 0); // the IPv6 addresses come first
+	}
+#endif
+
 	// Try every address of the server once, starting with the one that worked last
 	for(i = 0; i < rdr->addr_count; i++)
 	{
 		handle = connect_address(rdr);
+#ifdef IPV6SUPPORT
+		if(reader_address_is_ipv6(rdr, rdr->addr_pos))
+		{
+			ipv6_tried = true;
+			if(handle >= 0)
+				{ rdr->ipv6_retry = 0; }
+		}
+		else if(handle >= 0 && ipv6_tried) // only IPv4 works
+		{
+			rdr->ipv6_failed = time(NULL);
+			if(!rdr->ipv6_retry)
+				{ rdr->ipv6_retry = IPV6_RETRY_FIRST; }
+			else if(ipv6_again)
+				{ rdr->ipv6_retry = (rdr->ipv6_retry < IPV6_RETRY_MAX / 2) ? rdr->ipv6_retry * 2 : IPV6_RETRY_MAX; }
+		}
+#endif
 		if(handle >= 0)
 			{ return handle; }
 		set_reader_address(rdr, (rdr->addr_pos + 1) % rdr->addr_count);
