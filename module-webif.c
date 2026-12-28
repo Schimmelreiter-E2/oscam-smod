@@ -10129,7 +10129,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
 	{
 		if(hosts[i][0])
 		{
-			int32_t k, n = cs_resolve_all(hosts[i], false, list, MAX_HOST_ADDR);
+			int32_t k, n = cs_resolve_keep(hosts[i], false, list);
 			for(k = 0; k < n; k++)
 			{
 				resolved[i][k] = cs_sockaddr_ip(&list[k]);

@@ -809,10 +809,6 @@ int32_t hostResolve(struct s_reader *rdr)
 	}
 	else
 	{
-#ifndef IPV6SUPPORT
-		rdr->addr_count = 0;
-		set_null_ip(&cl->ip);
-#endif
 		pos = rdr->addr_pos; // the last known address is kept
 	}
 

@@ -29,6 +29,8 @@ void cs_inet_ntoa_init(void);
 char *cs_inet_ntoa(IN_ADDR_T addr);
 void cs_inet_addr(char *txt, IN_ADDR_T *out);
 int32_t cs_resolve_all(const char *hostname, bool ipv4only, struct SOCKADDR *list, int32_t max);
+int32_t cs_resolve_keep(const char *hostname, bool keep, struct SOCKADDR *list);
+void cs_resolve_used(const char *hostname);
 void cs_resolve(const char *hostname, IN_ADDR_T *ip, struct SOCKADDR *sock, socklen_t *sa_len);
 IN_ADDR_T get_null_ip(void);
 void set_null_ip(IN_ADDR_T *ip);
