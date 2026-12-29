@@ -9,7 +9,7 @@ Subject: reader: add ipv6force
  5 files changed, 21 insertions(+), 1 deletion(-)
 
 diff --git a/globals.h b/globals.h
-index 98d96326bec1569308959fb5035bf0b37697bbb3..a80d316bea8d6445760e6e1c1bb2e13ce61bece7 100644
+index 2d6ce15a9859550767b5f75018b5282833d020c8..59c60d3dce867572d698287c18ddf791403f08c7 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1840,6 +1840,9 @@ struct s_reader										// contains device info, reader info and card info

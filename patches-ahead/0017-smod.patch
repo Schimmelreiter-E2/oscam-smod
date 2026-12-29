@@ -272,7 +272,7 @@ index d19938136625f0f0f99ae7a873f9c82eeaef55d9..fc90c940e57814310de1926b19cc6694
  		break
  	;;
 diff --git a/globals.h b/globals.h
-index 192b6ffb24acb33c8f2deed78fe5378209aaee7c..8acd9505cc0be5ae843d910c6fcbbbe79ba76371 100644
+index 3fd1abd1f98228059e1d0bf4d73c99a1546325a0..aa5ef2316cba53bb8297039e67876e6b438b35a8 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -368,26 +368,35 @@
@@ -285,7 +285,7 @@ index 192b6ffb24acb33c8f2deed78fe5378209aaee7c..8acd9505cc0be5ae843d910c6fcbbbe7
 -#define BOARD_URL				"https://board.streamboard.tv"
 +#define BOARD_URL				"https://github.com/Schimmelreiter-E2/oscam-smod/issues"
  #ifndef CS_VERSION
- #define CS_VERSION				"2.26.12-12098"
+ #define CS_VERSION				"2.26.12-12099"
  #endif
  #ifndef CS_GIT_COMMIT
  #define CS_GIT_COMMIT			"a2b4c6d8"

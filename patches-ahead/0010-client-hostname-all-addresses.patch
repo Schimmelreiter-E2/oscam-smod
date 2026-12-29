@@ -9,7 +9,7 @@ Subject: client, webif: accept all addresses of hostname and httpdyndns
  5 files changed, 33 insertions(+), 44 deletions(-)
 
 diff --git a/globals.h b/globals.h
-index a80d316bea8d6445760e6e1c1bb2e13ce61bece7..b4aa40b074a080d96d96734da530947efbbb1d6d 100644
+index 59c60d3dce867572d698287c18ddf791403f08c7..f3ee465a26828f6b6f8504fddb661e48ad8c26a2 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -2345,7 +2345,7 @@ struct s_config
