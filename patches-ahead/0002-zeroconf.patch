@@ -801,7 +801,7 @@ index 0e6dcc64ff1b6d1be0ca462809c536094e37eac2..1748083516c4c1eb0ad5ce399f8d6d76
  {
  	ULONG rv;
 diff --git a/globals.h b/globals.h
-index 2d328ebd865ca49b29d5d24e8a1fcacb340b7d39..6611ec42406a9bee65b905635817acb0a83d9ef8 100644
+index a15321c047acae3c6b88ba3009e804907503fb0a..f1b79d07f75a82d07998519127a5c4309d9adc84 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -151,7 +151,7 @@

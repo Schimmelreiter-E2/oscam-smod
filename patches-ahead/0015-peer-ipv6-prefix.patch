@@ -101,7 +101,7 @@ index e0f7fe0fbd060b10c9550fcf0d9f8b23ab7f9261..03365da6ead36137feb4e56556e8950b
  	  expiration date for account, default:none
  
 diff --git a/globals.h b/globals.h
-index 1c4be253dc9f105585eef71f54b7952d98a45ef9..192b6ffb24acb33c8f2deed78fe5378209aaee7c 100644
+index 68d8fa597a96a82a15a22b6a1b9de1dd034de9a4..3fd1abd1f98228059e1d0bf4d73c99a1546325a0 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -2352,6 +2352,7 @@ struct s_config

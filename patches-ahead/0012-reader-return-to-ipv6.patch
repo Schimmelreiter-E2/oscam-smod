@@ -16,7 +16,7 @@ IPv4 port is forwarded to the server.
  2 files changed, 46 insertions(+)
 
 diff --git a/globals.h b/globals.h
-index b4aa40b074a080d96d96734da530947efbbb1d6d..b8e4dcf8e2acc8ddb7cd00f2625705d7808a437f 100644
+index f3ee465a26828f6b6f8504fddb661e48ad8c26a2..e9f7a4227234b23e12def9a240a81c6fa34b108e 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1846,6 +1846,10 @@ struct s_reader										// contains device info, reader info and card info

@@ -1357,7 +1357,7 @@ index 0000000000000000000000000000000000000000..3b5caaaecc72e599fe87c604376fc509
 +
 +#endif
 diff --git a/globals.h b/globals.h
-index 9d5e0202b4b0c7bc25bb1db0689fddb1e52022be..065b3e76f8708edba9a764f6c98b56a1d16a7499 100644
+index 0da625a3f2fbc13940b81430081f8b16b2ddc8ff..e7af26c47a768a675d4290f7d86f6ef3d0334325 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1735,7 +1735,7 @@ struct s_reader										// contains device info, reader info and card info

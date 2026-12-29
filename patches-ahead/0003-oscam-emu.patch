@@ -346,7 +346,7 @@ index 4cda2edd6bbc69299e02e7ea7d1d29f25007df1e..6cd27daeb71eacb4a0c7700cd048ecae
  
  #endif
 diff --git a/globals.h b/globals.h
-index 6611ec42406a9bee65b905635817acb0a83d9ef8..9d5e0202b4b0c7bc25bb1db0689fddb1e52022be 100644
+index f1b79d07f75a82d07998519127a5c4309d9adc84..0da625a3f2fbc13940b81430081f8b16b2ddc8ff 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -407,14 +407,18 @@
@@ -11997,7 +11997,7 @@ index 26c41bdb3d3ebf555668ba813408b58cb959dbfd..69da0ca65b1c7247d847ec60d9d0b99f
  		cs_log_dbg(D_TRACE, "warning: ecm with null odd/even byte from %s", (check_client(er->client) ? er->client->account->usr : "-"));
  		er->rc = E_INVALID;
 diff --git a/oscam-emm.c b/oscam-emm.c
-index 486d62c370b8b0b8e0306b7aa94335ac36e07c00..1bf94e5203d3c401724e3097ae434c86ec42b395 100644
+index c8a914b0adf83def5d146c291a7b3454dc9f4512..cf631f45ad27bc8bece3f63d55dd8a9258a4f921 100644
 --- a/oscam-emm.c
 +++ b/oscam-emm.c
 @@ -40,6 +40,7 @@ static int8_t cs_emmlen_is_blocked(struct s_reader *rdr, int16_t len)
