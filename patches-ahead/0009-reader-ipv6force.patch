@@ -9,7 +9,7 @@ Subject: reader: add ipv6force
  5 files changed, 21 insertions(+), 1 deletion(-)
 
 diff --git a/globals.h b/globals.h
-index 2d6ce15a9859550767b5f75018b5282833d020c8..59c60d3dce867572d698287c18ddf791403f08c7 100644
+index 04836e906301921caa75e56719d6e465f893701c..df7e2851902e34a7e5683833fd8bbdb954e09fce 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1840,6 +1840,9 @@ struct s_reader										// contains device info, reader info and card info
@@ -23,7 +23,7 @@ index 2d6ce15a9859550767b5f75018b5282833d020c8..59c60d3dce867572d698287c18ddf791
  	uint8_t			addr_count;
  	uint8_t			addr_pos;						// the one in use
 diff --git a/module-webif.c b/module-webif.c
-index 02b499b0a623b805417f8a8a797f12ff54dec406..5736eb977f09063c1306eeb8d5d278ecd73227b8 100644
+index 35396f9efdb7786315859895a622d7f6078b6209..cd2a9b7ef7689492e5e6ca0147a70063918e1157 100644
 --- a/module-webif.c
 +++ b/module-webif.c
 @@ -2800,6 +2800,10 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam

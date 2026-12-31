@@ -17,10 +17,10 @@ just before:
  5 files changed, 93 insertions(+), 8 deletions(-)
 
 diff --git a/module-webif.c b/module-webif.c
-index b457372955a4c88bc72ab4d4951857d11544c3da..3a93a9d847ed701ba7f8507b8ffa596e81e82dc3 100644
+index ca9072a13285c18ae356a0a666ef2f2dfb48d5fd..def46c6004b2668ab199c23fbee71a0c7aeb8df2 100644
 --- a/module-webif.c
 +++ b/module-webif.c
-@@ -10129,7 +10129,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+@@ -10137,7 +10137,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
  	{
  		if(hosts[i][0])
  		{

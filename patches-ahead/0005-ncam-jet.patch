@@ -1357,7 +1357,7 @@ index 0000000000000000000000000000000000000000..3b5caaaecc72e599fe87c604376fc509
 +
 +#endif
 diff --git a/globals.h b/globals.h
-index 0da625a3f2fbc13940b81430081f8b16b2ddc8ff..e7af26c47a768a675d4290f7d86f6ef3d0334325 100644
+index 1ac23e3d040aa58d7ab0a6e7c86be698510387ea..93b76b59d8b17c067a32720393ba9a46c7622096 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1735,7 +1735,7 @@ struct s_reader										// contains device info, reader info and card info
@@ -1560,7 +1560,7 @@ index 14045a7669a68f294512969e72a9d70b562be72b..db0d162f61d25c1675ad6ec0943cad68
  		filter[0] = ecmfilter; // only accept new ecms (if previous odd, filter for even and vice versa)
  		mask[0] = 0xFF;
 diff --git a/module-webif.c b/module-webif.c
-index a43f2a3ce1f79abe534b7203eb3cc09c585d605b..8762df91f597a163b20b010d6cdfe3eaa2c91938 100644
+index 4367b4b71e70747ab43467526236e9df58c72cee..b2a5b4da9903e43c13288a19b56d72f5982738f7 100644
 --- a/module-webif.c
 +++ b/module-webif.c
 @@ -3340,6 +3340,21 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
