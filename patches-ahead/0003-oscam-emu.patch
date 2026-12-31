@@ -346,7 +346,7 @@ index 4cda2edd6bbc69299e02e7ea7d1d29f25007df1e..6cd27daeb71eacb4a0c7700cd048ecae
  
  #endif
 diff --git a/globals.h b/globals.h
-index f1b79d07f75a82d07998519127a5c4309d9adc84..0da625a3f2fbc13940b81430081f8b16b2ddc8ff 100644
+index 5f2edc9307ad78384e6b41e60bd318eedc8c5b9b..1ac23e3d040aa58d7ab0a6e7c86be698510387ea 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -407,14 +407,18 @@
@@ -11680,7 +11680,7 @@ index a506c2735198039293b213583f30b7566ece62ab..9217b701407a7b00c65db2a1ec501e0d
  										if(ok == 0)
  										{
 diff --git a/module-webif.c b/module-webif.c
-index 71adea7ddc3164ec5d8be2867cf1057684feb20c..a43f2a3ce1f79abe534b7203eb3cc09c585d605b 100644
+index da52045ed622c3bbd4bb276414cc792b52761575..4367b4b71e70747ab43467526236e9df58c72cee 100644
 --- a/module-webif.c
 +++ b/module-webif.c
 @@ -272,8 +272,9 @@ static void tpl_add_group_limit_vars(struct templatevars *vars)
@@ -11819,7 +11819,7 @@ index 71adea7ddc3164ec5d8be2867cf1057684feb20c..a43f2a3ce1f79abe534b7203eb3cc09c
  		}
  
  		if(csystem)
-@@ -10222,7 +10278,11 @@ static int32_t readRequest(FILE * f, IN_ADDR_T in, char **result, int8_t forcePl
+@@ -10230,7 +10286,11 @@ static int32_t readRequest(FILE * f, IN_ADDR_T in, char **result, int8_t forcePl
  	int32_t fd;
  	int8_t allocation_failed = 0;
  	struct timespec deadline;

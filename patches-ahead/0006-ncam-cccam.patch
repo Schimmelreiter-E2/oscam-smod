@@ -29,7 +29,7 @@ Needs the patch oscam-emu (file menu of the WebIF).
  13 files changed, 344 insertions(+), 24 deletions(-)
 
 diff --git a/globals.h b/globals.h
-index e7af26c47a768a675d4290f7d86f6ef3d0334325..1aceae3908bd3d57a6b1a3eaf618dad431127038 100644
+index 93b76b59d8b17c067a32720393ba9a46c7622096..0bd470e07aa0cf4f542493720bef86c3b3bc0eaa 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1828,10 +1828,12 @@ struct s_reader										// contains device info, reader info and card info
@@ -241,7 +241,7 @@ index df1b730b6a7b4dd3df5593628b05e00e59a7c3de..5d67fdec4d36b97d3cd058aaadd5a524
  
  #endif
 diff --git a/module-webif.c b/module-webif.c
-index 8762df91f597a163b20b010d6cdfe3eaa2c91938..02b499b0a623b805417f8a8a797f12ff54dec406 100644
+index b2a5b4da9903e43c13288a19b56d72f5982738f7..35396f9efdb7786315859895a622d7f6078b6209 100644
 --- a/module-webif.c
 +++ b/module-webif.c
 @@ -272,9 +272,10 @@ static void tpl_add_group_limit_vars(struct templatevars *vars)
