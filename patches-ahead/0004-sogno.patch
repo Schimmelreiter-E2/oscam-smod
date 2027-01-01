@@ -11,7 +11,7 @@ type is set by itself on sogno-8800hd and unibox-hde, as reported by
  3 files changed, 107 insertions(+), 30 deletions(-)
 
 diff --git a/module-dvbapi.c b/module-dvbapi.c
-index cb361d15daa099df117a48d559a9b30da9e5493f..14045a7669a68f294512969e72a9d70b562be72b 100644
+index e8efa9d50d10e4fc299d40740736c5c1a60b01d6..b6f5bb66a8d179aebdabedf4951c17fb74609bd6 100644
 --- a/module-dvbapi.c
 +++ b/module-dvbapi.c
 @@ -354,7 +354,7 @@ struct s_dvbapi_priority *dvbapi_priority;
@@ -179,10 +179,10 @@ index bbcc192ff1d49017a3f01ea43781e6ce9f471fa7..d0fa7f5726e1a658226a308abc829d34
  
  // we store the results of remove_streampid_from_list()
 diff --git a/oscam-config-global.c b/oscam-config-global.c
-index dd32d273a2e9779f454b8bf31e57eb8f6583def6..4da0772ae2a735e59f6d2579d8a6f8e7961b4a46 100644
+index 5dad6ff600a04f0aab01003c04afd6f7db76c22e..33af2a9c0bb18da5f370107fd07318d23cc442da 100644
 --- a/oscam-config-global.c
 +++ b/oscam-config-global.c
-@@ -1431,6 +1431,29 @@ extern const char *boxdesc[];
+@@ -1443,6 +1443,29 @@ extern const char *boxdesc[];
  
  static void dvbapi_boxtype_fn(const char *token, char *value, void *UNUSED(setting), FILE *f)
  {

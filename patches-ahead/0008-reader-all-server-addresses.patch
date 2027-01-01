@@ -10,7 +10,7 @@ Subject: reader: try all addresses of a server
  6 files changed, 184 insertions(+), 99 deletions(-)
 
 diff --git a/globals.h b/globals.h
-index 0bd470e07aa0cf4f542493720bef86c3b3bc0eaa..04836e906301921caa75e56719d6e465f893701c 100644
+index d12f1c5ad7152a693ed9ffa8e5b74a15f434e398..7f8358364987c93de5f190b9d8812fe286115179 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -600,6 +600,7 @@ typedef uint64_t				group_t;

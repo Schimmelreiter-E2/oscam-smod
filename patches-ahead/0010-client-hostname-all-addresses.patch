@@ -9,7 +9,7 @@ Subject: client, webif: accept all addresses of hostname and httpdyndns
  5 files changed, 33 insertions(+), 44 deletions(-)
 
 diff --git a/globals.h b/globals.h
-index df7e2851902e34a7e5683833fd8bbdb954e09fce..b5282389c26fd2a5330c0ef6899e6383592459e8 100644
+index d44f2d1661ba1a4642cd7b2b2ddd3ca395bd7ced..b99c8fe5f5410ef893cbcb7d3f9a9e4c512856b2 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -2345,7 +2345,7 @@ struct s_config
@@ -22,10 +22,10 @@ index df7e2851902e34a7e5683833fd8bbdb954e09fce..b5282389c26fd2a5330c0ef6899e6383
  	int8_t			http_use_ssl;
  	int8_t			https_force_secure_mode;
 diff --git a/module-webif.c b/module-webif.c
-index cd2a9b7ef7689492e5e6ca0147a70063918e1157..ca9072a13285c18ae356a0a666ef2f2dfb48d5fd 100644
+index 7265632ca3ac96e6af6026312e284c42ced44dc5..ca82138e84e55a892e65945723808244d59b0918 100644
 --- a/module-webif.c
 +++ b/module-webif.c
-@@ -10077,12 +10077,15 @@ static char *send_oscam_ghttp(struct templatevars * vars, struct uriparams * par
+@@ -10079,12 +10079,15 @@ static char *send_oscam_ghttp(struct templatevars * vars, struct uriparams * par
  
  static int8_t check_httpip_locked(IN_ADDR_T addr)
  {
@@ -44,7 +44,7 @@ index cd2a9b7ef7689492e5e6ca0147a70063918e1157..ca9072a13285c18ae356a0a666ef2f2d
  	}
  	return 0;
  }
-@@ -10093,7 +10096,8 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+@@ -10095,7 +10098,8 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
  	int8_t i;
  	bool need_resolve = false;
  	char hosts[MAX_HTTP_DYNDNS][64];
@@ -54,7 +54,7 @@ index cd2a9b7ef7689492e5e6ca0147a70063918e1157..ca9072a13285c18ae356a0a666ef2f2d
  
  	SAFE_MUTEX_LOCK(&webif_dyndns_lock);
  	if(check_httpip_locked(addr))
-@@ -10133,14 +10137,17 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+@@ -10135,14 +10139,17 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
  	{
  		if(hosts[i][0])
  		{

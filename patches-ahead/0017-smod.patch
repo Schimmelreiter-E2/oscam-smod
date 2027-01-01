@@ -272,7 +272,7 @@ index d19938136625f0f0f99ae7a873f9c82eeaef55d9..fc90c940e57814310de1926b19cc6694
  		break
  	;;
 diff --git a/globals.h b/globals.h
-index b558af73f1053715ad86147973ba779e8a0db4d2..245fe40e90c516afb729c5a64bb2b6994ee6154a 100644
+index 0a630383640e6b8730a30aa6a3ebede0b2d7d4f1..665877f8df409d363f2004ab21531c57b9121f00 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -368,26 +368,35 @@
@@ -285,7 +285,7 @@ index b558af73f1053715ad86147973ba779e8a0db4d2..245fe40e90c516afb729c5a64bb2b699
 -#define BOARD_URL				"https://board.streamboard.tv"
 +#define BOARD_URL				"https://github.com/Schimmelreiter-E2/oscam-smod/issues"
  #ifndef CS_VERSION
- #define CS_VERSION				"2.26.12-12100"
+ #define CS_VERSION				"2.27.01-12107"
  #endif
  #ifndef CS_GIT_COMMIT
  #define CS_GIT_COMMIT			"a2b4c6d8"
@@ -316,10 +316,10 @@ index b558af73f1053715ad86147973ba779e8a0db4d2..245fe40e90c516afb729c5a64bb2b699
  #ifndef CS_LOGFILE
  #define CS_LOGFILE				"/var/log/oscam.log"
 diff --git a/module-webif.c b/module-webif.c
-index 7e2ac4b452031f79ae2b9dad2fbd380489201721..1ed76030b13f39fe624caa03930e0a9bc8dadd6d 100644
+index 09b6390b25663100bdc718a1d7467b261d725c56..8e5c83e0f940cb4866e3f7b0df00bd50a06b8b5e 100644
 --- a/module-webif.c
 +++ b/module-webif.c
-@@ -6917,7 +6917,7 @@ static char *send_oscam_status(struct templatevars * vars, struct uriparams * pa
+@@ -6919,7 +6919,7 @@ static char *send_oscam_status(struct templatevars * vars, struct uriparams * pa
  	tpl_addVar(vars, TPLADD, "DISPLAYREADERINFO", cfg.http_showreaderinfo ? "visible" : "hidden");
  	tpl_addVar(vars, TPLADD, "DISPLAYLOADINFO", cfg.http_showloadinfo ?"visible" : "hidden");
  	tpl_addVar(vars, TPLADD, "DISPLAYECMINFO", cfg.http_showecminfo ? "visible" : "hidden");
@@ -328,7 +328,7 @@ index 7e2ac4b452031f79ae2b9dad2fbd380489201721..1ed76030b13f39fe624caa03930e0a9b
  
  	if(!apicall && cfg.http_showcacheexinfo == 1 && config_enabled(CS_CACHEEX))
  	{
-@@ -10974,6 +10974,9 @@ static int32_t process_request(FILE * f, IN_ADDR_T in)
+@@ -10976,6 +10976,9 @@ static int32_t process_request(FILE * f, IN_ADDR_T in)
  			tpl_addVar(vars, TPLADD, "WIKIINTERNALVAR", "");
  #endif
  			tpl_addVar(vars, TPLADD, "CS_VERSION", CS_VERSION);
@@ -339,10 +339,10 @@ index 7e2ac4b452031f79ae2b9dad2fbd380489201721..1ed76030b13f39fe624caa03930e0a9b
  			tpl_addVar(vars, TPLADD, "CS_TARGET", CS_TARGET);
  			tpl_addVar(vars, TPLADD, "HTTPOSCAMLABEL", xml_encode(vars,cfg.http_oscam_label));
 diff --git a/oscam-chk.c b/oscam-chk.c
-index 2dedf17f620d0d7a43221994fb848b310926df80..9bfcf14266c32df70cd5c7ac64ac658a11aedfb9 100644
+index 55e8a0598e05c823fd648db63692d9ee244c6bfe..3b81d84de23a3dcd7729e23ceeeeb748ad3b1f30 100644
 --- a/oscam-chk.c
 +++ b/oscam-chk.c
-@@ -806,6 +806,26 @@ uint8_t chk_has_fixed_fallback(ECM_REQUEST *er)
+@@ -809,6 +809,26 @@ uint8_t chk_has_fixed_fallback(ECM_REQUEST *er)
  
  uint8_t chk_if_ignore_checksum(ECM_REQUEST *er, FTAB *disablecrc_only_for)
  {
@@ -370,7 +370,7 @@ index 2dedf17f620d0d7a43221994fb848b310926df80..9bfcf14266c32df70cd5c7ac64ac658a
  
  	int32_t i, k;
 diff --git a/oscam-config-global.c b/oscam-config-global.c
-index aa6e8e56a7a8868202ec9037a0eaf523a21da465..a13309d5f377f9c542e61a8f1cf39be2ee3e8e93 100644
+index 91767a51ac4a11c13d3b42b9c8cea61d1c002e71..acff14b3835a726333ee6b55ef9f148efbe01bbe 100644
 --- a/oscam-config-global.c
 +++ b/oscam-config-global.c
 @@ -14,7 +14,7 @@
@@ -419,7 +419,7 @@ index aa6e8e56a7a8868202ec9037a0eaf523a21da465..a13309d5f377f9c542e61a8f1cf39be2
  	DEF_OPT_STR("usrfile"                          , OFS(usrfile)                       , NULL),
  	DEF_OPT_STR("mailfile"                         , OFS(mailfile)                      , NULL),
  	DEF_OPT_STR("cwlogdir"                         , OFS(cwlogdir)                      , NULL),
-@@ -712,14 +712,14 @@ static const struct config_list webif_opts[] =
+@@ -711,14 +711,14 @@ static const struct config_list webif_opts[] =
  	DEF_OPT_FUNC("httpmaxrequestsize"       , OFS(http_max_request_size)    , httpmaxrequestsize_fn),
  	DEF_OPT_INT32("httppollrefresh"         , OFS(poll_refresh)             , 60),
  	DEF_OPT_INT8("httphideidleclients"      , OFS(http_hide_idle_clients)   , 1),
@@ -436,7 +436,7 @@ index aa6e8e56a7a8868202ec9037a0eaf523a21da465..a13309d5f377f9c542e61a8f1cf39be2
  	DEF_OPT_INT8("httpshowloadinfo"         , OFS(http_showloadinfo)        , 0),
  	DEF_OPT_FUNC("httpallowed"              , OFS(http_allowed)             , iprange_fn, .free_value = iprange_free_fn),
  	DEF_OPT_INT8("httpreadonly"             , OFS(http_readonly)            , 0),
-@@ -1493,7 +1493,7 @@ static const struct config_list dvbapi_opts[] =
+@@ -1505,7 +1505,7 @@ static const struct config_list dvbapi_opts[] =
  {
  	DEF_OPT_SAVE_FUNC(dvbapi_should_save_fn),
  	DEF_OPT_INT8("enabled"        , OFS(dvbapi_enabled)        , 0),
@@ -445,7 +445,7 @@ index aa6e8e56a7a8868202ec9037a0eaf523a21da465..a13309d5f377f9c542e61a8f1cf39be2
  	DEF_OPT_INT8("pmt_mode"       , OFS(dvbapi_pmtmode)        , 0),
  	DEF_OPT_INT8("request_mode"   , OFS(dvbapi_requestmode)    , 0),
  	DEF_OPT_INT32("listen_port"   , OFS(dvbapi_listenport)     , 0),
-@@ -1501,7 +1501,7 @@ static const struct config_list dvbapi_opts[] =
+@@ -1513,7 +1513,7 @@ static const struct config_list dvbapi_opts[] =
  	DEF_OPT_INT32("delayer"       , OFS(dvbapi_delayer)        , 0),
  	DEF_OPT_INT8("ecminfo_file"   , OFS(dvbapi_ecminfo_file)   , 1),
  	DEF_OPT_INT8("ecminfo_type"   , OFS(dvbapi_ecminfo_type)   , 0),
@@ -454,7 +454,7 @@ index aa6e8e56a7a8868202ec9037a0eaf523a21da465..a13309d5f377f9c542e61a8f1cf39be2
  	DEF_OPT_INT8("read_sdt"       , OFS(dvbapi_read_sdt)       , 0),
  	DEF_OPT_INT8("write_sdt_prov" , OFS(dvbapi_write_sdt_prov) , 0),
  #ifdef WITH_EXTENDED_CW
-@@ -1636,7 +1636,7 @@ int32_t init_config(void)
+@@ -1648,7 +1648,7 @@ int32_t init_config(void)
  		}
  #endif
  		NULLFREE(cfg.logfile);

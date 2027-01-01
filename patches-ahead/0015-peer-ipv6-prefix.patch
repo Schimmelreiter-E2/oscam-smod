@@ -22,7 +22,7 @@ IPv4 addresses always have to match exactly.
  9 files changed, 78 insertions(+), 10 deletions(-)
 
 diff --git a/Distribution/doc/man/oscam.conf.5 b/Distribution/doc/man/oscam.conf.5
-index db0cca8a1ac3a614cf628d272b40b1e508742b87..95b5ec1563d6874afe5bbba65321c2ec451b16fb 100644
+index 1b8d123c1784ddcc12683bd27af99273e7af5055..6f0579bfff73987f713302d2eec7db5bd5e04089 100644
 --- a/Distribution/doc/man/oscam.conf.5
 +++ b/Distribution/doc/man/oscam.conf.5
 @@ -593,12 +593,16 @@ http web interface connections allowed, default:127.0.0.1,192.168.0.0-192.168.25
@@ -62,7 +62,7 @@ index c7a8ef05fca25dcf6166604946d5a446037ef377..4feed918452eb1e3d5147f0cf9c79525
  .PP
  \fBexpdate\fP = \fB<year>-<month>-<day>\fP|\fB<year>/<month>/<day>\fP
 diff --git a/Distribution/doc/txt/oscam.conf.txt b/Distribution/doc/txt/oscam.conf.txt
-index 5efbcea3f1e9a8b54e71e0ff27750ae140d09b6b..920957ccdde44fb99307a3fa2c507bdcd163716e 100644
+index 674298a35baabce78595e3414ce193b7be254506..e8652a6fa216aaf6aed3353ef99df173fb349ac0 100644
 --- a/Distribution/doc/txt/oscam.conf.txt
 +++ b/Distribution/doc/txt/oscam.conf.txt
 @@ -421,11 +421,15 @@ DESCRIPTIONS
@@ -101,7 +101,7 @@ index e0f7fe0fbd060b10c9550fcf0d9f8b23ab7f9261..03365da6ead36137feb4e56556e8950b
  	  expiration date for account, default:none
  
 diff --git a/globals.h b/globals.h
-index a25bbf1b5d61d8950a2b2ebe492eb569fe6fe2e4..b558af73f1053715ad86147973ba779e8a0db4d2 100644
+index 26d1496ffb0f6fc05b2a0af97ac343740287434e..0a630383640e6b8730a30aa6a3ebede0b2d7d4f1 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -2352,6 +2352,7 @@ struct s_config
@@ -113,10 +113,10 @@ index a25bbf1b5d61d8950a2b2ebe492eb569fe6fe2e4..b558af73f1053715ad86147973ba779e
  	int8_t			http_use_ssl;
  	int8_t			https_force_secure_mode;
 diff --git a/module-webif.c b/module-webif.c
-index def46c6004b2668ab199c23fbee71a0c7aeb8df2..7e2ac4b452031f79ae2b9dad2fbd380489201721 100644
+index e09690f1317bb72f1b93098ff6f7d464ea773b27..09b6390b25663100bdc718a1d7467b261d725c56 100644
 --- a/module-webif.c
 +++ b/module-webif.c
-@@ -10083,7 +10083,7 @@ static int8_t check_httpip_locked(IN_ADDR_T addr)
+@@ -10085,7 +10085,7 @@ static int8_t check_httpip_locked(IN_ADDR_T addr)
  	{
  		for(k = 0; k < MAX_HOST_ADDR; k++)
  		{
@@ -125,7 +125,7 @@ index def46c6004b2668ab199c23fbee71a0c7aeb8df2..7e2ac4b452031f79ae2b9dad2fbd3804
  				{ return 1; }
  		}
  	}
-@@ -10096,6 +10096,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+@@ -10098,6 +10098,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
  	int8_t i;
  	bool need_resolve = false;
  	char hosts[MAX_HTTP_DYNDNS][64];
@@ -133,7 +133,7 @@ index def46c6004b2668ab199c23fbee71a0c7aeb8df2..7e2ac4b452031f79ae2b9dad2fbd3804
  	IN_ADDR_T resolved[MAX_HTTP_DYNDNS][MAX_HOST_ADDR];
  	struct SOCKADDR list[MAX_HOST_ADDR];
  
-@@ -10117,6 +10118,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+@@ -10119,6 +10120,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
  		{ return 0; }
  
  	memset(hosts, 0, sizeof(hosts));
@@ -141,7 +141,7 @@ index def46c6004b2668ab199c23fbee71a0c7aeb8df2..7e2ac4b452031f79ae2b9dad2fbd3804
  	memset(resolved, 0, sizeof(resolved));
  
  	cs_readlock(__func__, &http_lock);
-@@ -10137,6 +10139,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+@@ -10139,6 +10141,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
  	{
  		if(hosts[i][0])
  		{
@@ -149,7 +149,7 @@ index def46c6004b2668ab199c23fbee71a0c7aeb8df2..7e2ac4b452031f79ae2b9dad2fbd3804
  			int32_t k, n = cs_resolve_keep(hosts[i], false, list);
  			for(k = 0; k < n; k++)
  			{
-@@ -10148,6 +10151,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+@@ -10150,6 +10153,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
  
  	SAFE_MUTEX_LOCK(&webif_dyndns_lock);
  	memcpy(cfg.http_dynip, resolved, sizeof(cfg.http_dynip));

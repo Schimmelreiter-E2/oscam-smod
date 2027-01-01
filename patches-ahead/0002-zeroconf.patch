@@ -710,7 +710,7 @@ index 0000000000000000000000000000000000000000..c0312b561699435978ad1ebc73905894
 +
 +#endif
 diff --git a/csctapi/icc_async.c b/csctapi/icc_async.c
-index fdb6096a3b09b9a580a30a1ec83418c40c8ad24f..6d4b61f0d9ba31e5298c0fe9e6025236d1e40455 100644
+index dec579b114e9f513294155da2ab68e8807fd10ce..278aa94345668d2290607b4d6699ccd692da59db 100644
 --- a/csctapi/icc_async.c
 +++ b/csctapi/icc_async.c
 @@ -13,6 +13,9 @@
@@ -801,7 +801,7 @@ index 0e6dcc64ff1b6d1be0ca462809c536094e37eac2..1748083516c4c1eb0ad5ce399f8d6d76
  {
  	ULONG rv;
 diff --git a/globals.h b/globals.h
-index 0e275f735b2a40c583e5c4a11201628b866ed8c4..5f2edc9307ad78384e6b41e60bd318eedc8c5b9b 100644
+index 2013bff9fd7af08d1a5eb15434526e5d2472ffc9..b89de90fbfe276f323213487e7d38e17feba058a 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -151,7 +151,7 @@

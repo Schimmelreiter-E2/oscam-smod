@@ -29,7 +29,7 @@ Needs the patch oscam-emu (file menu of the WebIF).
  13 files changed, 344 insertions(+), 24 deletions(-)
 
 diff --git a/globals.h b/globals.h
-index 93b76b59d8b17c067a32720393ba9a46c7622096..0bd470e07aa0cf4f542493720bef86c3b3bc0eaa 100644
+index 77a26971a88488bee86210406aed75c460c7f0ef..d12f1c5ad7152a693ed9ffa8e5b74a15f434e398 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1828,10 +1828,12 @@ struct s_reader										// contains device info, reader info and card info
@@ -45,7 +45,7 @@ index 93b76b59d8b17c067a32720393ba9a46c7622096..0bd470e07aa0cf4f542493720bef86c3
  	int8_t			tcp_connected;
  	int32_t			tcp_ito;						// inactivity timeout
  	int32_t			tcp_rto;						// reconnect timeout
-@@ -2402,6 +2404,7 @@ struct s_config
+@@ -2401,6 +2403,7 @@ struct s_config
  	uint8_t			cc_fixed_nodeid[8];
  	uint32_t		cc_recv_timeout;				// The poll() timeout parameter in ms. Default: DEFAULT_CC_RECV_TIMEOUT (2000 ms).
  #endif
@@ -241,7 +241,7 @@ index df1b730b6a7b4dd3df5593628b05e00e59a7c3de..5d67fdec4d36b97d3cd058aaadd5a524
  
  #endif
 diff --git a/module-webif.c b/module-webif.c
-index b2a5b4da9903e43c13288a19b56d72f5982738f7..35396f9efdb7786315859895a622d7f6078b6209 100644
+index b7ad4f2920635ed6e85a0f72bd35928fb73ee8a2..bd670a1747ecfb25e99672bd681a22fc999979f0 100644
 --- a/module-webif.c
 +++ b/module-webif.c
 @@ -272,9 +272,10 @@ static void tpl_add_group_limit_vars(struct templatevars *vars)
@@ -257,7 +257,7 @@ index b2a5b4da9903e43c13288a19b56d72f5982738f7..35396f9efdb7786315859895a622d7f6
  
  static void set_status_info_var(struct templatevars *vars, char *varname, int no_data, char *fmt, double value)
  {
-@@ -1614,6 +1615,9 @@ static char *send_oscam_config_cccam(struct templatevars *vars, struct uriparams
+@@ -1617,6 +1618,9 @@ static char *send_oscam_config_cccam(struct templatevars *vars, struct uriparams
  
  	tpl_addVar(vars, TPLADD, "STEALTH", (cfg.cc_stealth == 1) ? "checked" : "");
  
@@ -267,7 +267,7 @@ index b2a5b4da9903e43c13288a19b56d72f5982738f7..35396f9efdb7786315859895a622d7f6
  	tpl_printf(vars, TPLADD, "TMP", "MINIMIZECARDSELECTED%d", cfg.cc_minimize_cards);
  	tpl_addVar(vars, TPLADD, tpl_getVar(vars, "TMP"), "selected");
  
-@@ -3361,6 +3365,7 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
+@@ -3363,6 +3367,7 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
  	tpl_printf(vars, TPLADD, "CCCRESHARE",   "%d", rdr->cc_reshare);
  	tpl_printf(vars, TPLADD, "RESHARE",      "%d", cfg.cc_reshare);
  	tpl_printf(vars, TPLADD, "CCCRECONNECT", "%d", rdr->cc_reconnect);
@@ -275,7 +275,7 @@ index b2a5b4da9903e43c13288a19b56d72f5982738f7..35396f9efdb7786315859895a622d7f6
  
  	if(rdr->cc_want_emu)
  		{ tpl_addVar(vars, TPLADD, "CCCWANTEMUCHECKED", "checked"); }
-@@ -4423,7 +4428,12 @@ static void webif_add_client_proto(struct templatevars *vars, struct s_client *c
+@@ -4425,7 +4430,12 @@ static void webif_add_client_proto(struct templatevars *vars, struct s_client *c
  			tpl_printf(vars, TPLADD, "CLIENTPROTOSORT", "%s (%s-%s)", proto, enc_ver, enc_bld);
  			if(is_multics)
  			{
@@ -289,7 +289,7 @@ index b2a5b4da9903e43c13288a19b56d72f5982738f7..35396f9efdb7786315859895a622d7f6
  			}
  #if defined(CS_CACHEEX_AIO) && defined(CS_CACHEEX)
  			else if(aio_state)
-@@ -4442,7 +4452,7 @@ static void webif_add_client_proto(struct templatevars *vars, struct s_client *c
+@@ -4444,7 +4454,7 @@ static void webif_add_client_proto(struct templatevars *vars, struct s_client *c
  				char picon_name[64];
  				if(is_multics)
  				{
@@ -298,7 +298,7 @@ index b2a5b4da9903e43c13288a19b56d72f5982738f7..35396f9efdb7786315859895a622d7f6
  					snprintf(picon_name, sizeof(picon_name), "%s_r_%d", picon_proto, mrev);
  					if(picon_exists(picon_name))
  					{
-@@ -8168,8 +8178,9 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
+@@ -8170,8 +8180,9 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
  		{ "expired.info",    MNU_GBX_FEXPINF,   FTYPE_GBOX },     // id 28
  		{ "info.log",        MNU_GBX_INFOLOG,   FTYPE_GBOX },     // id 29
  #endif
@@ -310,10 +310,10 @@ index b2a5b4da9903e43c13288a19b56d72f5982738f7..35396f9efdb7786315859895a622d7f6
  		{ NULL, 0, 0 },
  	};
 diff --git a/oscam-config-global.c b/oscam-config-global.c
-index 4da0772ae2a735e59f6d2579d8a6f8e7961b4a46..aa6e8e56a7a8868202ec9037a0eaf523a21da465 100644
+index 33af2a9c0bb18da5f370107fd07318d23cc442da..91767a51ac4a11c13d3b42b9c8cea61d1c002e71 100644
 --- a/oscam-config-global.c
 +++ b/oscam-config-global.c
-@@ -1032,10 +1032,14 @@ static const struct config_list cccam_opts[] =
+@@ -1031,10 +1031,14 @@ static const struct config_list cccam_opts[] =
  	DEF_OPT_INT8("minimizecards"      , OFS(cc_minimize_cards)     , 0),
  	DEF_OPT_INT8("keepconnected"      , OFS(cc_keep_connected)     , 1),
  	DEF_OPT_UINT32("recv_timeout"     , OFS(cc_recv_timeout)       , DEFAULT_CC_RECV_TIMEOUT),

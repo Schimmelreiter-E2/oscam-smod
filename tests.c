@@ -30,6 +30,7 @@
 #include "oscam-cache.h"
 #include "oscam-chk.h"
 #include "oscam-config.h"
+#include "oscam-ecm.h"
 #include "oscam-emm.h"
 #include "oscam-emm-cache.h"
 #include "oscam-lock.h"
@@ -49,11 +50,17 @@
 #include "cscrypt/rc6.h"
 #include "cscrypt/bn.h"
 #include "oscam-aes.h"
+#include "oscam-net.h"
+#ifdef MODULE_GBOX
+#include "module-gbox.h"
+#include "module-gbox-helper.h"
+#endif
 #ifdef WITH_CARDREADER
 #include "reader-common.h"
+#include "csctapi/icc_async.h"
+#include "readers.h"
 #endif
 #ifdef WEBIF
-#include "oscam-net.h"
 #include "module-webif-lib.h"
 #include "module-webif-tpl.h"
 #endif
@@ -3182,6 +3189,7 @@ struct test_cs_done_data {
 static struct {
 	int done_calls;
 	int close_calls;
+	int do_reset_calls;
 	bool saw_data;
 	bool saw_null_csystem;
 	bool done_before_close;
@@ -3198,6 +3206,7 @@ static int32_t test_crdr_do_reset_stop(struct s_reader *reader, struct s_ATR *at
 	int32_t (*get_cs)(struct s_reader *, struct s_ATR *))
 {
 	(void)reader; (void)atr; (void)act; (void)get_cs;
+	test_crdr_obs.do_reset_calls++;
 	return -1;
 }
 
@@ -3236,6 +3245,7 @@ static bool test_crdr_setup(struct s_reader *rdr, const struct s_cardreader *crd
 	rdr->crdr = crdr;
 	rdr->csystem = cs;
 	rdr->csystem_active = true;
+	rdr->enable = 1;
 	rdr->card_status = status;
 	rdr->typ = typ;
 	rdr->caid = 0x0900;
@@ -3336,21 +3346,306 @@ static int run_cardreader_card_done_tests(void)
 		}
 
 		crdr_data_ok = !with_crdr_data || (cases[i].expect_crdr_data_freed ? (rdr.crdr_data == NULL) : (rdr.crdr_data != NULL));
+		int expect_reset_calls = (cases[i].op == TEST_OP_RESET) ? (cases[i].repeat ? 2 : 1) : 0;
 		if(test_crdr_obs.done_calls != (has_done ? 1 : 0) ||
 		   (has_done && (!test_crdr_obs.saw_data || !test_crdr_obs.saw_null_csystem || !test_crdr_obs.done_before_close)) ||
 		   test_crdr_obs.close_calls != cases[i].expect_close_calls ||
+		   test_crdr_obs.do_reset_calls != expect_reset_calls ||
 		   !crdr_data_ok ||
 		   rdr.csystem != NULL || rdr.csystem_active || rdr.csystem_data != NULL ||
 		   (cases[i].op == TEST_OP_EJECT && rdr.card_status != NO_CARD))
 		{
-			test_failf("%s: done=%d data=%d null_cs=%d before_close=%d close=%d crdr_data_ok=%d status=%d",
+			test_failf("%s: done=%d data=%d null_cs=%d before_close=%d close=%d reset=%d crdr_data_ok=%d status=%d",
 				cases[i].name, test_crdr_obs.done_calls, test_crdr_obs.saw_data,
 				test_crdr_obs.saw_null_csystem, test_crdr_obs.done_before_close,
-				test_crdr_obs.close_calls, crdr_data_ok, rdr.card_status);
+				test_crdr_obs.close_calls, test_crdr_obs.do_reset_calls, crdr_data_ok, rdr.card_status);
 			failures++;
 		}
 		NULLFREE(rdr.crdr_data);
 	}
+
+	return failures;
+}
+
+enum test_reset_action {
+	TEST_RESET_NONE,
+	TEST_RESET_DISABLE_ON_ACTIVATE,
+	TEST_RESET_KILL_ON_ACTIVATE,
+	TEST_RESET_EJECT_ON_ACTIVATE,
+	TEST_RESET_DISABLE_ON_ACTIVATE_OK,
+	TEST_RESET_EJECT_ON_ACTIVATE_OK,
+};
+
+static struct {
+	int activate_calls;
+	int get_status_calls;
+	int card_present;
+	enum test_reset_action action;
+} test_reset_obs;
+
+static int32_t test_reset_get_status(struct s_reader *UNUSED(reader), int *in)
+{
+	test_reset_obs.get_status_calls++;
+	*in = test_reset_obs.card_present;
+	return 0; /* csctapi OK */
+}
+
+static int32_t test_reset_activate(struct s_reader *reader, struct s_ATR *UNUSED(atr))
+{
+	test_reset_obs.activate_calls++;
+	switch(test_reset_obs.action)
+	{
+		case TEST_RESET_DISABLE_ON_ACTIVATE:
+			reader->enable = 0;
+			return 1; /* csctapi ERROR */
+		case TEST_RESET_KILL_ON_ACTIVATE:
+			if(reader->client) { reader->client->kill = 1; }
+			return 1; /* csctapi ERROR */
+		case TEST_RESET_EJECT_ON_ACTIVATE:
+			test_reset_obs.card_present = 0;
+			return 1; /* csctapi ERROR */
+		case TEST_RESET_DISABLE_ON_ACTIVATE_OK:
+			reader->enable = 0;
+			return 0; /* csctapi OK */
+		case TEST_RESET_EJECT_ON_ACTIVATE_OK:
+			test_reset_obs.card_present = 0;
+			return 0; /* csctapi OK */
+		case TEST_RESET_NONE:
+		default:
+			return 1; /* csctapi ERROR */
+	}
+}
+
+static const struct s_cardsystem test_reset_abort_cs = {
+	.desc = "mock-reset-abort",
+	.card_done = test_cs_card_done,
+};
+
+static int32_t test_reset_do_reset_ok_then_stop(struct s_reader *reader, struct s_ATR *atr,
+	int32_t (*act)(struct s_reader *, struct s_ATR *, uint16_t),
+	int32_t (*get_cs)(struct s_reader *, struct s_ATR *))
+{
+	(void)atr; (void)act; (void)get_cs;
+	struct test_cs_done_data *d = NULL;
+	if(!cs_malloc(&d, sizeof(*d))) { return -1; }
+	if(!cs_malloc(&d->nested, 16))
+	{
+		NULLFREE(d);
+		return -1;
+	}
+	reader->csystem = &test_reset_abort_cs;
+	reader->csystem_active = true;
+	reader->csystem_data = d;
+	reader->enable = 0;
+	return 1;
+}
+
+#ifdef READER_NAGRA
+static struct {
+	int activate_calls;
+	int fail_on_call;
+	bool saw_fast_reset_enabled;
+} test_nagra_tunnel_obs;
+
+static int32_t test_nagra_tunnel_card_write(struct s_reader *UNUSED(reader), const uint8_t *UNUSED(cmd),
+	uint8_t *rsp, uint16_t *lr, int32_t UNUSED(cmd_len))
+{
+	rsp[0] = 0x61;
+	rsp[1] = 0x10;
+	*lr = 2;
+	return 0; /* csctapi OK */
+}
+
+static int32_t test_nagra_tunnel_activate(struct s_reader *reader, struct s_ATR *UNUSED(atr))
+{
+	test_nagra_tunnel_obs.activate_calls++;
+	if(reader->ins7e11_fast_reset == 1)
+		{ test_nagra_tunnel_obs.saw_fast_reset_enabled = true; }
+	if(test_nagra_tunnel_obs.fail_on_call > 0 &&
+	   test_nagra_tunnel_obs.activate_calls == test_nagra_tunnel_obs.fail_on_call)
+		{ return 1; /* csctapi ERROR */ }
+	return 0; /* csctapi OK */
+}
+#endif
+
+static int run_cardreader_reset_cancel_tests(void)
+{
+	static const struct s_cardreader mock_crdr = {
+		.desc = "test-reset-cancel",
+		.skip_extra_atr_parsing = 1,
+		.get_status = test_reset_get_status,
+		.activate = test_reset_activate,
+	};
+	static const struct s_cardreader mock_crdr_no_status = {
+		.desc = "test-no-status",
+	};
+	static const struct s_cardreader mock_crdr_do_reset_stop = {
+		.desc = "test-do-reset-ok-stop",
+		.do_reset = test_reset_do_reset_ok_then_stop,
+	};
+	static const struct {
+		const char *name;
+		int8_t init_enable;
+		int8_t init_kill;
+		int init_card_present;
+		enum test_reset_action action;
+		int expect_activate_calls;
+		int8_t expect_status;
+		bool expect_last_cleared;
+	} cases[] = {
+		{ "disabled before reset",       0, 0, 1, TEST_RESET_NONE,                   0, UNKNOWN, false },
+		{ "killed before reset",         1, 1, 1, TEST_RESET_NONE,                   0, UNKNOWN, false },
+		{ "disabled during activate",    1, 0, 1, TEST_RESET_DISABLE_ON_ACTIVATE,    1, UNKNOWN, false },
+		{ "killed during activate",      1, 0, 1, TEST_RESET_KILL_ON_ACTIVATE,       1, UNKNOWN, false },
+		{ "ejected before activate",     1, 0, 0, TEST_RESET_NONE,                   0, NO_CARD, true  },
+		{ "ejected during activate",     1, 0, 1, TEST_RESET_EJECT_ON_ACTIVATE,      1, NO_CARD, true  },
+		{ "disabled after activate ok",  1, 0, 1, TEST_RESET_DISABLE_ON_ACTIVATE_OK, 1, UNKNOWN, false },
+		{ "ejected after activate ok",   1, 0, 1, TEST_RESET_EJECT_ON_ACTIVATE_OK,   1, NO_CARD, true  },
+	};
+	int failures = 0;
+	size_t i;
+
+	for(i = 0; i < ARRAY_SIZE(cases); i++)
+	{
+		struct s_reader rdr;
+		struct s_client cl;
+		memset(&test_reset_obs, 0, sizeof(test_reset_obs));
+		memset(&rdr, 0, sizeof(rdr));
+		memset(&cl, 0, sizeof(cl));
+
+		snprintf(rdr.label, sizeof(rdr.label), "test-reset");
+		rdr.crdr = &mock_crdr;
+		rdr.client = &cl;
+		rdr.enable = cases[i].init_enable;
+		rdr.card_status = CARD_NEED_INIT;
+		cl.kill = cases[i].init_kill;
+		cl.lastecm = 123;
+		cl.lastemm = 456;
+
+		test_reset_obs.card_present = cases[i].init_card_present;
+		test_reset_obs.action = cases[i].action;
+
+		cardreader_do_reset(&rdr);
+
+		bool last_ok = cases[i].expect_last_cleared
+			? (cl.lastecm == 0 && cl.lastemm == 0)
+			: (cl.lastecm == 123 && cl.lastemm == 456);
+		if(test_reset_obs.activate_calls != cases[i].expect_activate_calls ||
+		   rdr.card_status != cases[i].expect_status ||
+		   rdr.resetalways != 0 ||
+		   !last_ok)
+		{
+			test_failf("%s: activate=%d (exp %d) status=%d (exp %d) resetalways=%d last_ok=%d",
+				cases[i].name, test_reset_obs.activate_calls, cases[i].expect_activate_calls,
+				rdr.card_status, cases[i].expect_status, rdr.resetalways, last_ok);
+			failures++;
+		}
+	}
+
+	/* ICC_Async_GetStatus() guards NULL crdr and NULL get_status */
+	{
+		struct s_reader rdr;
+		int32_t card = 1;
+		memset(&rdr, 0, sizeof(rdr));
+		if(ICC_Async_GetStatus(&rdr, &card) == 0)
+		{
+			test_failf("ICC_Async_GetStatus(NULL crdr) succeeded");
+			failures++;
+		}
+		rdr.crdr = &mock_crdr_no_status;
+		if(ICC_Async_GetStatus(&rdr, &card) == 0)
+		{
+			test_failf("ICC_Async_GetStatus(NULL get_status) succeeded");
+			failures++;
+		}
+	}
+
+	/* cardreader_do_reset() cleans up csystem on early abort after do_reset returns ret > 0 */
+	{
+		struct s_reader rdr;
+		memset(&test_crdr_obs, 0, sizeof(test_crdr_obs));
+		memset(&rdr, 0, sizeof(rdr));
+		snprintf(rdr.label, sizeof(rdr.label), "test-abort-cleanup");
+		rdr.crdr = &mock_crdr_do_reset_stop;
+		rdr.enable = 1;
+		rdr.card_status = CARD_NEED_INIT;
+
+		cardreader_do_reset(&rdr);
+
+		if(test_crdr_obs.done_calls != 1 || !test_crdr_obs.saw_data || !test_crdr_obs.saw_null_csystem ||
+		   rdr.csystem != NULL || rdr.csystem_active || rdr.csystem_data != NULL ||
+		   rdr.card_status != UNKNOWN)
+		{
+			test_failf("abort after do_reset ok: done=%d data=%d null_cs=%d active=%d status=%d",
+				test_crdr_obs.done_calls, test_crdr_obs.saw_data, test_crdr_obs.saw_null_csystem,
+				rdr.csystem_active, rdr.card_status);
+			failures++;
+		}
+	}
+
+#ifdef READER_NAGRA
+	/* reader-nagra tunneled init must restore ins7e11_fast_reset & clear seca_nagra_card on activate error */
+	{
+		static const struct s_cardreader mock_nagra_crdr = {
+			.desc = "test-nagra-tunnel",
+			.activate = test_nagra_tunnel_activate,
+			.card_write = test_nagra_tunnel_card_write,
+		};
+		static const uint8_t tunnel_atr[ATR_MAX_SIZE] = {
+			0x3B, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00, 'p', 'p', 0x0A, 0x00, 0x00
+		};
+		static const struct {
+			const char *name;
+			int8_t init_fast_reset;
+			int fail_on_call;
+			int expect_activate_calls;
+			int8_t expect_fast_reset;
+			int8_t expect_seca_nagra;
+		} nagra_cases[] = {
+			{ "nagra tunnel fail 1st activate",  0, 1, 1, 0, 0 },
+			{ "nagra tunnel fail 2nd activate",  0, 2, 2, 0, 0 },
+			{ "nagra tunnel both activate ok",   0, 0, 2, 0, 2 },
+			{ "nagra tunnel preserve fast_reset", 1, 1, 1, 1, 0 },
+		};
+		for(i = 0; i < ARRAY_SIZE(nagra_cases); i++)
+		{
+			struct s_reader rdr;
+			ATR atr;
+			memset(&test_nagra_tunnel_obs, 0, sizeof(test_nagra_tunnel_obs));
+			memset(&rdr, 0, sizeof(rdr));
+			memset(&atr, 0, sizeof(atr));
+			snprintf(rdr.label, sizeof(rdr.label), "test-nagra");
+			rdr.typ = R_INTERNAL;
+			rdr.crdr = &mock_nagra_crdr;
+			rdr.detect_seca_nagra_tunneled_card = 1;
+			rdr.ins7e11_fast_reset = nagra_cases[i].init_fast_reset;
+			test_nagra_tunnel_obs.fail_on_call = nagra_cases[i].fail_on_call;
+
+			if(ATR_InitFromArray(&atr, tunnel_atr, 12) != ATR_OK)
+			{
+				test_failf("%s: ATR_InitFromArray failed", nagra_cases[i].name);
+				failures++;
+				continue;
+			}
+			(void)reader_nagra.card_init(&rdr, &atr);
+			NULLFREE(rdr.csystem_data);
+
+			if(test_nagra_tunnel_obs.activate_calls != nagra_cases[i].expect_activate_calls ||
+			   !test_nagra_tunnel_obs.saw_fast_reset_enabled ||
+			   rdr.ins7e11_fast_reset != nagra_cases[i].expect_fast_reset ||
+			   rdr.seca_nagra_card != nagra_cases[i].expect_seca_nagra)
+			{
+				test_failf("%s: calls=%d (exp %d) saw_fr=%d fr=%d (exp %d) sn=%d (exp %d)",
+					nagra_cases[i].name,
+					test_nagra_tunnel_obs.activate_calls, nagra_cases[i].expect_activate_calls,
+					test_nagra_tunnel_obs.saw_fast_reset_enabled,
+					rdr.ins7e11_fast_reset, nagra_cases[i].expect_fast_reset,
+					rdr.seca_nagra_card, nagra_cases[i].expect_seca_nagra);
+				failures++;
+			}
+		}
+	}
+#endif
 
 	return failures;
 }
@@ -3491,6 +3786,1158 @@ static int run_emm_cache_dispatch_tests(void)
 	return failures;
 }
 
+#ifdef MODULE_NEWCAMD
+static uint32_t run_newcamd_get_cw_case(struct s_client *cl, uint16_t caid, uint32_t init_prid)
+{
+	ECM_REQUEST *er = NULL;
+	if(!cs_malloc(&er, sizeof(ECM_REQUEST)))
+		{ return 0xFFFFFFFFU; }
+
+	er->caid = caid;
+	er->prid = init_prid;
+	er->srvid = 0x1234;
+	er->ecmlen = 4;
+	er->ecm[0] = 0x00; /* non-0x80/0x81 so get_cw() exits via send_dcw()+free_ecm() after filters */
+	er->ecm[1] = 0x00;
+	er->ecm[2] = 0x01;
+	er->ecm[3] = 0x00;
+
+	cl->last_provid = 0xFFFFFFFFU;
+	get_cw(cl, er);
+	return cl->last_provid;
+}
+
+static int run_newcamd_default_provid_tests(void)
+{
+	int failures = 0;
+	PTAB saved_ptab = cfg.ncd_ptab;
+	int8_t saved_mgclient = cfg.ncd_mgclient;
+	struct s_client *saved_first_client = first_client;
+	struct s_client dummy_first_client;
+	struct s_client cl;
+	struct s_auth acc;
+	struct s_module *mod0;
+	struct s_module saved_mod0;
+	bool has_key = false;
+
+	memset(&dummy_first_client, 0, sizeof(dummy_first_client));
+	memset(&cl, 0, sizeof(cl));
+	memset(&acc, 0, sizeof(acc));
+	memset(&cfg.ncd_ptab, 0, sizeof(cfg.ncd_ptab));
+
+	first_client = &dummy_first_client;
+	snprintf(acc.usr, sizeof(acc.usr), "ncd-test-usr");
+	cl.account = &acc;
+	cl.grp = 1;
+	cl.ncd_server = 1;
+	cl.module_idx = 0;
+	cl.port_idx = 0;
+	mod0 = get_module(&cl);
+	saved_mod0 = *mod0;
+	memset(mod0, 0, sizeof(*mod0));
+
+	if(pthread_key_create(&getclient, NULL) != 0)
+	{
+		test_failf("newcamd default provid: pthread_key_create(getclient) failed");
+		failures++;
+		goto cleanup;
+	}
+	has_key = true;
+	if(pthread_setspecific(getclient, &cl) != 0)
+	{
+		test_failf("newcamd default provid: pthread_setspecific(getclient) failed");
+		failures++;
+		goto cleanup;
+	}
+
+	/* 1. Single-filter port: match stamps default provid, non-zero prid preserved, cross-CAID stays 0 */
+	{
+		char portbuf[] = "10000@0100:000068,00006A";
+		chk_port_tab(portbuf, &cfg.ncd_ptab);
+		mod0->ptab = cfg.ncd_ptab;
+		cfg.ncd_mgclient = 1;
+
+		uint32_t got = run_newcamd_get_cw_case(&cl, 0x0100, 0);
+		if(got != 0x000068)
+		{
+			test_failf("single-filter matching CAID: got prid=%06X want 000068", got);
+			failures++;
+		}
+
+		got = run_newcamd_get_cw_case(&cl, 0x0100, 0x00006A);
+		if(got != 0x00006A)
+		{
+			test_failf("single-filter explicit prid: got prid=%06X want 00006A", got);
+			failures++;
+		}
+
+		got = run_newcamd_get_cw_case(&cl, 0x098D, 0);
+		if(got != 0)
+		{
+			test_failf("single-filter cross-CAID (mgclient=1): got prid=%06X want 000000", got);
+			failures++;
+		}
+
+		clear_ptab(&cfg.ncd_ptab);
+		memset(&mod0->ptab, 0, sizeof(mod0->ptab));
+	}
+
+	/* 2. Multi-filter port: scans all filters for matching CAID and passes chk_sfilter */
+	{
+		char portbuf[] = "10000@0100:000068;0500:032830";
+		chk_port_tab(portbuf, &cfg.ncd_ptab);
+		mod0->ptab = cfg.ncd_ptab;
+		cfg.ncd_mgclient = 0;
+
+		uint32_t got = run_newcamd_get_cw_case(&cl, 0x0100, 0);
+		if(got != 0x000068)
+		{
+			test_failf("multi-filter 1st CAID: got prid=%06X want 000068", got);
+			failures++;
+		}
+
+		got = run_newcamd_get_cw_case(&cl, 0x0500, 0);
+		if(got != 0x032830)
+		{
+			test_failf("multi-filter 2nd CAID: got prid=%06X want 032830", got);
+			failures++;
+		}
+
+		ECM_REQUEST er_chk;
+		memset(&er_chk, 0, sizeof(er_chk));
+		er_chk.caid = 0x0500;
+		er_chk.prid = got;
+		if(!chk_sfilter(&er_chk, &cfg.ncd_ptab))
+		{
+			test_failf("multi-filter 2nd CAID: chk_sfilter rejected stamped prid=%06X", got);
+			failures++;
+		}
+
+		got = run_newcamd_get_cw_case(&cl, 0x098D, 0);
+		if(got != 0)
+		{
+			test_failf("multi-filter unlisted CAID: got prid=%06X want 000000", got);
+			failures++;
+		}
+
+		memset(&er_chk, 0, sizeof(er_chk));
+		er_chk.caid = 0x098D;
+		er_chk.prid = got;
+		if(chk_sfilter(&er_chk, &cfg.ncd_ptab))
+		{
+			test_failf("multi-filter unlisted CAID: chk_sfilter unexpectedly allowed 098D@000000");
+			failures++;
+		}
+
+		clear_ptab(&cfg.ncd_ptab);
+		memset(&mod0->ptab, 0, sizeof(mod0->ptab));
+	}
+
+	/* 3. Wildcard CAID 0000, empty nfilts, and zero nprids never stamp a provider */
+	{
+		struct ncd_port np;
+		memset(&np, 0, sizeof(np));
+		cfg.ncd_ptab.nports = 1;
+		cfg.ncd_ptab.ports[0].s_port = 10000;
+		cfg.ncd_ptab.ports[0].ncd = &np;
+		mod0->ptab = cfg.ncd_ptab;
+		cfg.ncd_mgclient = 1;
+
+		/* Wildcard CAID 0x0000 with non-zero prids[0] */
+		np.ncd_ftab.nfilts = 1;
+		np.ncd_ftab.filts[0].caid = 0x0000;
+		np.ncd_ftab.filts[0].nprids = 1;
+		np.ncd_ftab.filts[0].prids[0] = 0x000068;
+		if(run_newcamd_get_cw_case(&cl, 0x098D, 0) != 0)
+		{
+			test_failf("wildcard CAID port unexpectedly stamped provider onto 098D");
+			failures++;
+		}
+
+		/* Empty nfilts == 0 with stale filts[0] data */
+		np.ncd_ftab.nfilts = 0;
+		np.ncd_ftab.filts[0].caid = 0x0100;
+		np.ncd_ftab.filts[0].nprids = 1;
+		np.ncd_ftab.filts[0].prids[0] = 0x000068;
+		if(run_newcamd_get_cw_case(&cl, 0x0100, 0) != 0)
+		{
+			test_failf("empty nfilts port unexpectedly stamped provider");
+			failures++;
+		}
+
+		/* Matching CAID with nprids == 0 and stale prids[0] data */
+		np.ncd_ftab.nfilts = 1;
+		np.ncd_ftab.filts[0].caid = 0x0100;
+		np.ncd_ftab.filts[0].nprids = 0;
+		np.ncd_ftab.filts[0].prids[0] = 0x000068;
+		if(run_newcamd_get_cw_case(&cl, 0x0100, 0) != 0)
+		{
+			test_failf("zero-nprids filter unexpectedly stamped provider");
+			failures++;
+		}
+
+		/* Oversized nfilts (> 16) is clamped cleanly without OOB read in get_cw() and chk_sfilter() */
+		np.ncd_ftab.nfilts = 100;
+		np.ncd_ftab.filts[0].caid = 0x0100;
+		np.ncd_ftab.filts[0].nprids = 1;
+		np.ncd_ftab.filts[0].prids[0] = 0x000068;
+		if(run_newcamd_get_cw_case(&cl, 0x098D, 0) != 0)
+		{
+			test_failf("oversized nfilts unexpectedly stamped provider onto 098D");
+			failures++;
+		}
+		cfg.ncd_mgclient = 0;
+		{
+			ECM_REQUEST er_nf;
+			memset(&er_nf, 0, sizeof(er_nf));
+			er_nf.caid = 0x098D;
+			er_nf.prid = 0;
+			if(chk_sfilter(&er_nf, &cfg.ncd_ptab) != 0)
+			{
+				test_failf("chk_sfilter unexpectedly allowed 098D with oversized nfilts");
+				failures++;
+			}
+		}
+
+		/* Out-of-bounds port_idx values: -1, nports (off-by-one), CS_MAXPORTS */
+		cfg.ncd_mgclient = 0;
+		cfg.ncd_ptab.ports[1].ncd = &np; /* ensures off-by-one pi == nports would actually stamp if unguarded */
+		mod0->ptab = cfg.ncd_ptab;
+		int32_t bad_pis[3] = { -1, 1, CS_MAXPORTS };
+		for(int bi = 0; bi < 3; bi++)
+		{
+			cl.port_idx = bad_pis[bi];
+			if(run_newcamd_get_cw_case(&cl, 0x0100, 0) != 0)
+			{
+				test_failf("OOB port_idx=%d unexpectedly stamped provider", bad_pis[bi]);
+				failures++;
+			}
+			ECM_REQUEST er_oob;
+			memset(&er_oob, 0, sizeof(er_oob));
+			er_oob.caid = 0x0100;
+			er_oob.prid = 0;
+			if(chk_sfilter(&er_oob, &cfg.ncd_ptab) != 1)
+			{
+				test_failf("chk_sfilter failed on OOB port_idx=%d", bad_pis[bi]);
+				failures++;
+			}
+		}
+		cfg.ncd_ptab.ports[1].ncd = NULL;
+
+		/* Oversized nports (> CS_MAXPORTS) with port_idx == CS_MAXPORTS is clamped */
+		cfg.ncd_ptab.nports = CS_MAXPORTS + 5;
+		mod0->ptab = cfg.ncd_ptab;
+		cl.port_idx = CS_MAXPORTS;
+		if(run_newcamd_get_cw_case(&cl, 0x0100, 0) != 0)
+		{
+			test_failf("oversized nports with port_idx=CS_MAXPORTS unexpectedly stamped provider");
+			failures++;
+		}
+		{
+			ECM_REQUEST er_oob;
+			memset(&er_oob, 0, sizeof(er_oob));
+			er_oob.caid = 0x0100;
+			if(chk_sfilter(&er_oob, &cfg.ncd_ptab) != 1)
+			{
+				test_failf("chk_sfilter failed on oversized nports with port_idx=CS_MAXPORTS");
+				failures++;
+			}
+		}
+		cfg.ncd_ptab.nports = 1;
+		mod0->ptab = cfg.ncd_ptab;
+		cl.port_idx = 0;
+
+		/* Oversized nprids (> CS_MAXPROV) in chk_sfilter is clamped without OOB read */
+		np.ncd_ftab.nfilts = 1;
+		np.ncd_ftab.filts[0].caid = 0x0100;
+		np.ncd_ftab.filts[0].nprids = CS_MAXPROV + 5;
+		np.ncd_ftab.filts[0].prids[0] = 0x000068;
+		{
+			ECM_REQUEST er_prid;
+			memset(&er_prid, 0, sizeof(er_prid));
+			er_prid.caid = 0x0100;
+			er_prid.prid = 0x000099;
+			if(chk_sfilter(&er_prid, &cfg.ncd_ptab) != 0)
+			{
+				test_failf("chk_sfilter unexpectedly allowed unmatched prid with oversized nprids");
+				failures++;
+			}
+		}
+
+		/* NULL cur_client() in chk_sfilter does not crash */
+		pthread_setspecific(getclient, NULL);
+		ECM_REQUEST er_null;
+		memset(&er_null, 0, sizeof(er_null));
+		er_null.caid = 0x0100;
+		if(chk_sfilter(&er_null, &cfg.ncd_ptab) != 1)
+		{
+			test_failf("chk_sfilter failed with NULL cur_client()");
+			failures++;
+		}
+		pthread_setspecific(getclient, &cl);
+		cl.port_idx = 0;
+
+		cfg.ncd_ptab.ports[0].ncd = NULL;
+		cfg.ncd_ptab.nports = 0;
+		memset(&mod0->ptab, 0, sizeof(mod0->ptab));
+	}
+
+cleanup:
+	if(has_key)
+	{
+		pthread_setspecific(getclient, NULL);
+		pthread_key_delete(getclient);
+		memset(&getclient, 0, sizeof(getclient));
+	}
+	clear_ptab(&cfg.ncd_ptab);
+	cfg.ncd_ptab = saved_ptab;
+	cfg.ncd_mgclient = saved_mgclient;
+	*mod0 = saved_mod0;
+	first_client = saved_first_client;
+	return failures;
+}
+#endif
+
+static int run_porttab_parser_tests(void)
+{
+	int failures = 0;
+	PTAB ptab;
+
+	/* 1. chk_port_tab: 20 filters on one port (> 16 capacity) clamps cleanly without heap overflow,
+	      and trailing providers on overflow filters do not pollute filts[15] */
+	{
+		char buf[512];
+		size_t pos = (size_t)snprintf(buf, sizeof(buf), "10000@");
+		for(int k = 0; k < 20; k++)
+		{
+			pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, "%s%04X:%06X,%06X",
+				k ? ";" : "", (unsigned)(0x0100 + k), (unsigned)(0x000001 + k), (unsigned)(0x000101 + k));
+		}
+		memset(&ptab, 0, sizeof(ptab));
+		chk_port_tab(buf, &ptab);
+
+		if(ptab.nports != 1 || ptab.ports[0].s_port != 10000 || !ptab.ports[0].ncd ||
+		   ptab.ports[0].ncd->ncd_ftab.nfilts != 16)
+		{
+			test_failf("chk_port_tab >16 filters: nports=%d s_port=%d nfilts=%d",
+				ptab.nports, ptab.ports[0].s_port,
+				ptab.ports[0].ncd ? ptab.ports[0].ncd->ncd_ftab.nfilts : -1);
+			failures++;
+		}
+		else
+		{
+			const FILTER *f15 = &ptab.ports[0].ncd->ncd_ftab.filts[15];
+			if(f15->caid != 0x010F || f15->nprids != 2 || f15->prids[0] != 0x000010 || f15->prids[1] != 0x000110)
+			{
+				test_failf("chk_port_tab filts[15] polluted: caid=%04X nprids=%u p0=%06X p1=%06X",
+					f15->caid, f15->nprids, f15->prids[0], f15->prids[1]);
+				failures++;
+			}
+			for(int p = 1; p < CS_MAXPORTS; p++)
+			{
+				if(ptab.ports[p].ncd != NULL)
+				{
+					test_failf("chk_port_tab allocated unused ports[%d].ncd", p);
+					failures++;
+					break;
+				}
+			}
+		}
+		clear_ptab(&ptab);
+	}
+
+	/* 2. chk_port_tab: >CS_MAXPROV (40) providers on one filter clamps to CS_MAXPROV,
+	      both within one comma list and across semicolon continuations */
+	{
+		char buf[512];
+		size_t pos = (size_t)snprintf(buf, sizeof(buf), "10000@0100:");
+		for(int k = 0; k < 40; k++)
+		{
+			pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, "%s%06X",
+				k ? "," : "", (unsigned)(0x000001 + k));
+		}
+		memset(&ptab, 0, sizeof(ptab));
+		chk_port_tab(buf, &ptab);
+
+		if(ptab.nports != 1 || !ptab.ports[0].ncd || ptab.ports[0].ncd->ncd_ftab.nfilts != 1 ||
+		   ptab.ports[0].ncd->ncd_ftab.filts[0].nprids != CS_MAXPROV ||
+		   ptab.ports[0].ncd->ncd_ftab.filts[0].prids[CS_MAXPROV - 1] != (uint32_t)CS_MAXPROV)
+		{
+			test_failf("chk_port_tab >CS_MAXPROV clamp failed");
+			failures++;
+		}
+		clear_ptab(&ptab);
+
+		/* Semicolon-separated continuation crossing CS_MAXPROV (30 + 4 -> clamped to 32, prids[0] intact) */
+		pos = (size_t)snprintf(buf, sizeof(buf), "10000@0100:");
+		for(int k = 0; k < 30; k++)
+		{
+			pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, "%s%06X",
+				k ? "," : "", (unsigned)(0x000001 + k));
+		}
+		pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ";00001F,000020,000021,000022");
+		memset(&ptab, 0, sizeof(ptab));
+		chk_port_tab(buf, &ptab);
+
+		if(ptab.nports != 1 || !ptab.ports[0].ncd || ptab.ports[0].ncd->ncd_ftab.nfilts != 1 ||
+		   ptab.ports[0].ncd->ncd_ftab.filts[0].nprids != CS_MAXPROV ||
+		   ptab.ports[0].ncd->ncd_ftab.filts[0].prids[0] != 0x000001 ||
+		   ptab.ports[0].ncd->ncd_ftab.filts[0].prids[CS_MAXPROV - 1] != 0x000020)
+		{
+			test_failf("chk_port_tab continuation >CS_MAXPROV clamp failed");
+			failures++;
+		}
+		clear_ptab(&ptab);
+	}
+
+	/* 3. chk_port_tab: multi-filter port followed by second port packs densely into ports[0] and ports[1] */
+	{
+		char buf[] = "10000{0102030405060708091011121314}@0100:000068;0500:032830,032840;10001@1830:000000";
+		static const uint8_t want_key[14] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x10, 0x11, 0x12, 0x13, 0x14 };
+		memset(&ptab, 0, sizeof(ptab));
+		chk_port_tab(buf, &ptab);
+
+		if(ptab.nports != 2 ||
+		   ptab.ports[0].s_port != 10000 || !ptab.ports[0].ncd ||
+		   !ptab.ports[0].ncd->ncd_key_is_set ||
+		   memcmp(ptab.ports[0].ncd->ncd_key, want_key, sizeof(want_key)) != 0 ||
+		   ptab.ports[0].ncd->ncd_ftab.nfilts != 2 ||
+		   ptab.ports[0].ncd->ncd_ftab.filts[0].caid != 0x0100 ||
+		   ptab.ports[0].ncd->ncd_ftab.filts[0].prids[0] != 0x000068 ||
+		   ptab.ports[0].ncd->ncd_ftab.filts[1].caid != 0x0500 ||
+		   ptab.ports[0].ncd->ncd_ftab.filts[1].nprids != 2 ||
+		   ptab.ports[0].ncd->ncd_ftab.filts[1].prids[1] != 0x032840 ||
+		   ptab.ports[1].s_port != 10001 || !ptab.ports[1].ncd ||
+		   ptab.ports[1].ncd->ncd_ftab.nfilts != 1 ||
+		   ptab.ports[1].ncd->ncd_ftab.filts[0].caid != 0x1830 ||
+		   ptab.ports[2].ncd != NULL)
+		{
+			test_failf("chk_port_tab multi-filter + 2nd port packing mismatch (nports=%d)", ptab.nports);
+			failures++;
+		}
+		clear_ptab(&ptab);
+	}
+
+	/* 4. chk_port_tab: >CS_MAXPORTS ports, short DES key (no over-read), bare port, overlong hex (no UB) */
+	{
+		char buf[1024];
+		size_t pos = 0;
+		for(int p = 0; p < CS_MAXPORTS + 4; p++)
+		{
+			pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, "%s%d@0100:000068",
+				p ? ";" : "", 10000 + p);
+		}
+		/* append continuation filter after 36th overflow port; must not attach to ports[31] */
+		pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ";0500:032830");
+		memset(&ptab, 0, sizeof(ptab));
+		chk_port_tab(buf, &ptab);
+
+		if(ptab.nports != CS_MAXPORTS || !ptab.ports[CS_MAXPORTS - 1].ncd ||
+		   ptab.ports[CS_MAXPORTS - 1].ncd->ncd_ftab.nfilts != 1)
+		{
+			test_failf("chk_port_tab >CS_MAXPORTS clamp failed: nports=%d last_nfilts=%d",
+				ptab.nports, ptab.ports[CS_MAXPORTS - 1].ncd ? ptab.ports[CS_MAXPORTS - 1].ncd->ncd_ftab.nfilts : -1);
+			failures++;
+		}
+		clear_ptab(&ptab);
+
+		/* Short DES key at end of allocation must not over-read past NUL; malformed full-length key clears ncd_key */
+		static const uint8_t zero_key[14] = { 0 };
+		char *short_key = NULL;
+		if(cs_malloc(&short_key, 24))
+		{
+			snprintf(short_key, 24, "10000{0102}@0100:000068");
+			memset(&ptab, 0, sizeof(ptab));
+			chk_port_tab(short_key, &ptab);
+			if(ptab.nports != 1 || !ptab.ports[0].ncd || ptab.ports[0].ncd->ncd_key_is_set ||
+			   memcmp(ptab.ports[0].ncd->ncd_key, zero_key, sizeof(zero_key)) != 0)
+			{
+				test_failf("chk_port_tab short DES key handling failed");
+				failures++;
+			}
+			clear_ptab(&ptab);
+			NULLFREE(short_key);
+		}
+		{
+			char bad_key[] = "10000{01020304050607080910111213ZZ}@0100:000068";
+			memset(&ptab, 0, sizeof(ptab));
+			chk_port_tab(bad_key, &ptab);
+			if(ptab.nports != 1 || !ptab.ports[0].ncd || ptab.ports[0].ncd->ncd_key_is_set ||
+			   memcmp(ptab.ports[0].ncd->ncd_key, zero_key, sizeof(zero_key)) != 0)
+			{
+				test_failf("chk_port_tab malformed full-length DES key did not clear ncd_key");
+				failures++;
+			}
+			clear_ptab(&ptab);
+		}
+
+		/* Bare port without @, port = 0, and decimal overflow port (> 32-bit) */
+		char bare[] = "10000";
+		memset(&ptab, 0, sizeof(ptab));
+		chk_port_tab(bare, &ptab);
+		if(ptab.nports != 1 || ptab.ports[0].s_port != 10000 || !ptab.ports[0].ncd ||
+		   ptab.ports[0].ncd->ncd_ftab.nfilts != 0 || ptab.ports[0].ncd->ncd_ftab.filts[0].nprids != 0)
+		{
+			test_failf("chk_port_tab bare port mismatch");
+			failures++;
+		}
+		clear_ptab(&ptab);
+
+		char zero_port[] = "0";
+		memset(&ptab, 0, sizeof(ptab));
+		chk_port_tab(zero_port, &ptab);
+		if(ptab.nports != 0 || ptab.ports[0].ncd != NULL)
+		{
+			test_failf("chk_port_tab port=0 mismatch: nports=%d", ptab.nports);
+			failures++;
+		}
+		clear_ptab(&ptab);
+
+		char ovf_port[] = "4294977296@0100:000068"; /* 2^32 + 10000: must not narrow to 10000 */
+		memset(&ptab, 0, sizeof(ptab));
+		chk_port_tab(ovf_port, &ptab);
+		if(ptab.nports != 0 || ptab.ports[0].ncd != NULL)
+		{
+			test_failf("chk_port_tab decimal overflow port accepted: nports=%d s_port=%d",
+				ptab.nports, ptab.ports[0].s_port);
+			failures++;
+		}
+		clear_ptab(&ptab);
+
+		/* Overlong hex strings must not trigger UBSan shift overflow */
+		char longhex[] = "10000@1234567890AB:1234567890ABCDEF";
+		memset(&ptab, 0, sizeof(ptab));
+		chk_port_tab(longhex, &ptab);
+		if(ptab.nports != 1 || !ptab.ports[0].ncd ||
+		   ptab.ports[0].ncd->ncd_ftab.filts[0].caid != 0x90AB ||
+		   ptab.ports[0].ncd->ncd_ftab.filts[0].prids[0] != 0xABCDEF)
+		{
+			test_failf("chk_port_tab overlong hex mismatch");
+			failures++;
+		}
+		clear_ptab(&ptab);
+	}
+
+	/* 5. chk_port_camd35_tab: >CS_MAXPROV providers, invalid skipped ports, >CS_MAXPORTS, CAID-only, overlong CAID */
+	{
+		char buf[512];
+		size_t pos = (size_t)snprintf(buf, sizeof(buf), "0;4294977296@0100:000068;12000@1234567890100:");
+		for(int k = 0; k < 40; k++)
+		{
+			pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, "%s%06X",
+				k ? "," : "", (unsigned)(0x000001 + k));
+		}
+		pos += (size_t)snprintf(buf + pos, sizeof(buf) - pos, ";12001;12002@0500");
+		memset(&ptab, 0, sizeof(ptab));
+		chk_port_camd35_tab(buf, &ptab);
+
+		if(ptab.nports != 3 ||
+		   ptab.ports[0].s_port != 12000 || !ptab.ports[0].ncd ||
+		   ptab.ports[0].ncd->ncd_ftab.nfilts != 0 ||
+		   ptab.ports[0].ncd->ncd_ftab.filts[0].caid != 0x0100 ||
+		   ptab.ports[0].ncd->ncd_ftab.filts[0].nprids != CS_MAXPROV ||
+		   ptab.ports[0].ncd->ncd_ftab.filts[0].prids[CS_MAXPROV - 1] != (uint32_t)CS_MAXPROV ||
+		   ptab.ports[1].s_port != 12001 || !ptab.ports[1].ncd ||
+		   ptab.ports[2].s_port != 12002 || !ptab.ports[2].ncd ||
+		   ptab.ports[2].ncd->ncd_ftab.nfilts != 0 ||
+		   ptab.ports[2].ncd->ncd_ftab.filts[0].caid != 0x0500 ||
+		   ptab.ports[2].ncd->ncd_ftab.filts[0].nprids != 0 ||
+		   ptab.ports[3].ncd != NULL)
+		{
+			test_failf("chk_port_camd35_tab bounds/skip/CAID-only handling failed (nports=%d)", ptab.nports);
+			failures++;
+		}
+#ifdef MODULE_NEWCAMD
+		else
+		{
+			/* CAID-only CS378x port must keep nfilts == 0 so chk_sfilter does not reject ECMs */
+			struct s_client cl_c35;
+			memset(&cl_c35, 0, sizeof(cl_c35));
+			cl_c35.port_idx = 2;
+			if(pthread_key_create(&getclient, NULL) == 0)
+			{
+				if(pthread_setspecific(getclient, &cl_c35) == 0)
+				{
+					int8_t saved_mg = cfg.ncd_mgclient;
+					cfg.ncd_mgclient = 0;
+					ECM_REQUEST er_c35;
+					memset(&er_c35, 0, sizeof(er_c35));
+					er_c35.caid = 0x0500;
+					er_c35.prid = 0x032830;
+					if(!chk_sfilter(&er_c35, &ptab))
+					{
+						test_failf("chk_sfilter rejected ECM on CAID-only CS378x port");
+						failures++;
+					}
+					cfg.ncd_mgclient = saved_mg;
+					pthread_setspecific(getclient, NULL);
+				}
+				else
+				{
+					test_failf("chk_port_camd35_tab: pthread_setspecific(getclient) failed");
+					failures++;
+				}
+				pthread_key_delete(getclient);
+				memset(&getclient, 0, sizeof(getclient));
+			}
+			else
+			{
+				test_failf("chk_port_camd35_tab: pthread_key_create(getclient) failed");
+				failures++;
+			}
+		}
+#endif
+		clear_ptab(&ptab);
+
+		/* >CS_MAXPORTS ports */
+		char mbuf[512];
+		pos = 0;
+		for(int p = 0; p < CS_MAXPORTS + 5; p++)
+		{
+			pos += (size_t)snprintf(mbuf + pos, sizeof(mbuf) - pos, "%s%d", p ? ";" : "", 12000 + p);
+		}
+		memset(&ptab, 0, sizeof(ptab));
+		chk_port_camd35_tab(mbuf, &ptab);
+		if(ptab.nports != CS_MAXPORTS || ptab.ports[CS_MAXPORTS - 1].s_port != 12000 + CS_MAXPORTS - 1)
+		{
+			test_failf("chk_port_camd35_tab >CS_MAXPORTS clamp failed: nports=%d", ptab.nports);
+			failures++;
+		}
+		clear_ptab(&ptab);
+	}
+
+	return failures;
+}
+
+#ifdef MODULE_GBOX
+static int run_gbox_config_tests(void)
+{
+	int failures = 0;
+
+	uint8_t saved_full_cfg = cfg.http_full_cfg;
+	uint8_t saved_my_vers = cfg.gbox_my_vers;
+	uint8_t saved_my_cpu_api = cfg.gbox_my_cpu_api;
+	uint32_t saved_password = cfg.gbox_password;
+	char sec[] = "gbox";
+
+	/*
+	 * Regression: with http_full_cfg=1, invalid or empty values for
+	 * my_vers / my_cpu_api previously lacked `return;` and fell through
+	 * into fprintf_conf(NULL, ...), causing a NULL FILE* SIGSEGV.
+	 */
+	cfg.http_full_cfg = 1;
+
+	/* Valid my_vers values (1 and 2 hex digits, mixed case) */
+	{
+		char v_25[] = "25";
+		char v_a[] = "a";
+		char v_ff[] = "Ff";
+		config_set(sec, "my_vers", v_25);
+		if(cfg.gbox_my_vers != 0x25)
+		{
+			test_failf("gbox my_vers='25': got 0x%02X, expected 0x25", cfg.gbox_my_vers);
+			failures++;
+		}
+		config_set(sec, "my_vers", v_a);
+		if(cfg.gbox_my_vers != 0x0A)
+		{
+			test_failf("gbox my_vers='a': got 0x%02X, expected 0x0A", cfg.gbox_my_vers);
+			failures++;
+		}
+		config_set(sec, "my_vers", v_ff);
+		if(cfg.gbox_my_vers != 0xFF)
+		{
+			test_failf("gbox my_vers='Ff': got 0x%02X, expected 0xFF", cfg.gbox_my_vers);
+			failures++;
+		}
+	}
+
+	/* Invalid / empty my_vers values must fall back to default without crashing */
+	{
+		const char *bad_vals[] = { "", "02.2A 811.XXDD", "123", "ZZ" };
+		size_t i;
+		for(i = 0; i < ARRAY_SIZE(bad_vals); i++)
+		{
+			char buf[32];
+			cs_strncpy(buf, bad_vals[i], sizeof(buf));
+			cfg.gbox_my_vers = 0x11;
+			config_set(sec, "my_vers", buf);
+			if(cfg.gbox_my_vers != GBOX_MY_VERS_DEF)
+			{
+				test_failf("gbox my_vers='%s': got 0x%02X, expected default 0x%02X",
+					bad_vals[i], cfg.gbox_my_vers, GBOX_MY_VERS_DEF);
+				failures++;
+			}
+		}
+	}
+
+	/* Valid and invalid my_cpu_api values with http_full_cfg=1 */
+	{
+		char c_40[] = "40";
+		char c_5[] = "5";
+		config_set(sec, "my_cpu_api", c_40);
+		if(cfg.gbox_my_cpu_api != 0x40)
+		{
+			test_failf("gbox my_cpu_api='40': got 0x%02X, expected 0x40", cfg.gbox_my_cpu_api);
+			failures++;
+		}
+		config_set(sec, "my_cpu_api", c_5);
+		if(cfg.gbox_my_cpu_api != 0x05)
+		{
+			test_failf("gbox my_cpu_api='5': got 0x%02X, expected 0x05", cfg.gbox_my_cpu_api);
+			failures++;
+		}
+
+		const char *bad_vals[] = { "", "400", "GG" };
+		size_t i;
+		for(i = 0; i < ARRAY_SIZE(bad_vals); i++)
+		{
+			char buf[16];
+			cs_strncpy(buf, bad_vals[i], sizeof(buf));
+			cfg.gbox_my_cpu_api = 0x11;
+			config_set(sec, "my_cpu_api", buf);
+			if(cfg.gbox_my_cpu_api != GBOX_MY_CPU_API_DEF)
+			{
+				test_failf("gbox my_cpu_api='%s': got 0x%02X, expected default 0x%02X",
+					bad_vals[i], cfg.gbox_my_cpu_api, GBOX_MY_CPU_API_DEF);
+				failures++;
+			}
+		}
+	}
+
+	/* my_password valid, empty, and invalid with http_full_cfg=1 */
+	{
+		char p_ok[] = "1234ABCD";
+		char p_empty[] = "";
+		char p_bad[] = "nothex!";
+		config_set(sec, "my_password", p_ok);
+		if(cfg.gbox_password != 0x1234ABCD)
+		{
+			test_failf("gbox my_password='1234ABCD': got 0x%08X", cfg.gbox_password);
+			failures++;
+		}
+		config_set(sec, "my_password", p_empty);
+		if(cfg.gbox_password != 0)
+		{
+			test_failf("gbox my_password='': got 0x%08X, expected 0", cfg.gbox_password);
+			failures++;
+		}
+		cfg.gbox_password = 0x1234ABCD;
+		config_set(sec, "my_password", p_bad);
+		if(cfg.gbox_password != 0)
+		{
+			test_failf("gbox my_password='nothex!': got 0x%08X, expected 0", cfg.gbox_password);
+			failures++;
+		}
+	}
+
+	cfg.http_full_cfg = saved_full_cfg;
+	cfg.gbox_my_vers = saved_my_vers;
+	cfg.gbox_my_cpu_api = saved_my_cpu_api;
+	cfg.gbox_password = saved_password;
+
+	return failures;
+}
+
+static int run_gbox_decompress_tests(void)
+{
+	int failures = 0;
+
+	/* gbox_decompress() 64-bit lzo_uint safety & output buffer bounds */
+	uint8_t buf[256];
+	uint8_t orig[128];
+	size_t i;
+	memset(buf, 0, sizeof(buf));
+	memset(orig, 0, sizeof(orig));
+	for(i = 0; i < 12; i++)
+		{ orig[i] = (uint8_t)(0xA0 + i); }
+	memcpy(buf, orig, sizeof(orig));
+
+	int32_t packed_len = (int32_t)sizeof(orig);
+	gbox_compress(buf, packed_len, &packed_len);
+
+	/* Reject decompression when packed_len <= max_len < unpacked_len (exercises LZO output bound) */
+	if(packed_len >= 64)
+	{
+		test_failf("gbox_compress compressible payload unexpectedly packed to %d bytes", packed_len);
+		failures++;
+	}
+	else
+	{
+		uint8_t small_buf[256];
+		memcpy(small_buf, buf, sizeof(small_buf));
+		int32_t small_len = packed_len;
+		if(gbox_decompress(small_buf, &small_len, 64) == 0)
+		{
+			test_failf("gbox_decompress accepted 128-byte payload into max_len=64");
+			failures++;
+		}
+	}
+
+	/* Valid round-trip */
+	int32_t unpacked_len = packed_len;
+	if(gbox_decompress(buf, &unpacked_len, (int32_t)sizeof(buf)) != 0 ||
+	   unpacked_len != (int32_t)sizeof(orig) || memcmp(buf, orig, sizeof(orig)) != 0)
+	{
+		test_failf("gbox_decompress round-trip failed (len=%d)", unpacked_len);
+		failures++;
+	}
+
+	/* Reject invalid length < 12 and packed_len > max_len */
+	int32_t short_len = 8;
+	if(gbox_decompress(buf, &short_len, (int32_t)sizeof(buf)) == 0)
+	{
+		test_failf("gbox_decompress accepted length < 12");
+		failures++;
+	}
+	int32_t over_len = 100;
+	if(gbox_decompress(buf, &over_len, 64) == 0)
+	{
+		test_failf("gbox_decompress accepted input length > max_len");
+		failures++;
+	}
+
+	return failures;
+}
+
+static int run_gbox_network_policy_tests(void)
+{
+	int failures = 0;
+
+	/* 1. Fallback errno classification */
+	{
+		const int fallback_errs[] = { ENETUNREACH, EHOSTUNREACH, EADDRNOTAVAIL, EAFNOSUPPORT, EACCES, EINVAL, ENETDOWN };
+		const int non_fallback_errs[] = { 0, EAGAIN, ENOBUFS, EMSGSIZE };
+		size_t i;
+		for(i = 0; i < ARRAY_SIZE(fallback_errs); i++)
+		{
+			if(!gbox_is_ipv6_fallback_errno(fallback_errs[i]))
+			{
+				test_failf("gbox_is_ipv6_fallback_errno(%d) expected true", fallback_errs[i]);
+				failures++;
+			}
+		}
+		for(i = 0; i < ARRAY_SIZE(non_fallback_errs); i++)
+		{
+			if(gbox_is_ipv6_fallback_errno(non_fallback_errs[i]))
+			{
+				test_failf("gbox_is_ipv6_fallback_errno(%d) expected false", non_fallback_errs[i]);
+				failures++;
+			}
+		}
+	}
+
+	/* 2. Address-list selection (family preference & sticky preferred_ip) */
+	{
+		IN_ADDR_T v4a, v4b, out;
+		cs_inet_addr("192.0.2.10", &v4a);
+		cs_inet_addr("192.0.2.20", &v4b);
+
+		if(gbox_pick_addr(NULL, 0, AF_INET, NULL, &out))
+		{
+			test_failf("gbox_pick_addr(empty) unexpectedly succeeded");
+			failures++;
+		}
+
+		IN_ADDR_T list_v4[2] = { v4a, v4b };
+		if(!gbox_pick_addr(list_v4, 2, AF_INET, NULL, &out) || !IP_EQUAL(out, v4a))
+		{
+			test_failf("gbox_pick_addr(AF_INET) did not pick first IPv4");
+			failures++;
+		}
+		if(!gbox_pick_addr(list_v4, 2, AF_INET, &v4b, &out) || !IP_EQUAL(out, v4b))
+		{
+			test_failf("gbox_pick_addr(AF_INET, preferred=v4b) did not keep preferred IP");
+			failures++;
+		}
+#ifdef IPV6SUPPORT
+		IN_ADDR_T v6a, v6b;
+		cs_inet_addr("2001:db8::10", &v6a);
+		cs_inet_addr("2001:db8::20", &v6b);
+		IN_ADDR_T dual[4] = { v4a, v6a, v4b, v6b };
+
+		/* AF_UNSPEC prefers IPv6 over earlier IPv4 when no preferred IP matches */
+		if(!gbox_pick_addr(dual, 4, AF_UNSPEC, NULL, &out) || !IP_EQUAL(out, v6a))
+		{
+			test_failf("gbox_pick_addr(AF_UNSPEC, dual) did not prefer IPv6");
+			failures++;
+		}
+		/* AF_INET filters out IPv6 */
+		if(!gbox_pick_addr(dual, 4, AF_INET, &v6a, &out) || !IP_EQUAL(out, v4a))
+		{
+			test_failf("gbox_pick_addr(AF_INET, dual) did not select IPv4");
+			failures++;
+		}
+		/* AF_INET6 filters out IPv4 and honors sticky IPv6 */
+		if(!gbox_pick_addr(dual, 4, AF_INET6, &v6b, &out) || !IP_EQUAL(out, v6b))
+		{
+			test_failf("gbox_pick_addr(AF_INET6, dual, preferred=v6b) failed");
+			failures++;
+		}
+		/* AF_INET6 returns false when only IPv4 exists */
+		if(gbox_pick_addr(list_v4, 2, AF_INET6, NULL, &out))
+		{
+			test_failf("gbox_pick_addr(AF_INET6, v4-only) unexpectedly succeeded");
+			failures++;
+		}
+#endif
+	}
+
+	/* 3. Incoming IP verification, dual-stack handling, DNS errors, ipv4force, and reconnect throttling */
+	{
+		enum gbox_ip_action act;
+
+		/* ipv4force=1 + verified IPv6 source -> accept without redirecting outbound or reconnecting */
+		act = gbox_eval_incoming_ip(GBOX_DNS_MATCH, false, GBOX_DNS_MATCH, false, false, false, false, true, 1000, 0);
+		if(act != GBOX_IP_ACCEPT_KEEP)
+		{
+			test_failf("ipv4force + verified IPv6 source: got %d, expected ACCEPT_KEEP", act);
+			failures++;
+		}
+
+		/* Online dual-stack peer with confirmed dest switching family -> keep online & dest */
+		act = gbox_eval_incoming_ip(GBOX_DNS_MATCH, false, GBOX_DNS_MATCH, true,
+			gbox_dest_is_confirmed(true, 0), false, false, false, 1000, 0);
+		if(act != GBOX_IP_ACCEPT_KEEP)
+		{
+			test_failf("online confirmed dest dual-stack switch: got %d, expected ACCEPT_KEEP", act);
+			failures++;
+		}
+
+		/* Previously confirmed dest stays confirmed after 1 unanswered hello, expires after 2 */
+		if(!gbox_dest_is_confirmed(true, 1))
+		{
+			test_failf("gbox_dest_is_confirmed(true, 1) expected true");
+			failures++;
+		}
+		if(gbox_dest_is_confirmed(true, GBOX_DEST_UNCONFIRMED_HELLOS))
+		{
+			test_failf("gbox_dest_is_confirmed(true, %d) expected false", GBOX_DEST_UNCONFIRMED_HELLOS);
+			failures++;
+		}
+		act = gbox_eval_incoming_ip(GBOX_DNS_MATCH, true, GBOX_DNS_MATCH, true,
+			gbox_dest_is_confirmed(true, GBOX_DEST_UNCONFIRMED_HELLOS), false, true, false, 1000, 0);
+		if(act != GBOX_IP_ACCEPT_ADOPT)
+		{
+			test_failf("expired confirmed dest + verified HelloL from other family: got %d, expected ACCEPT_ADOPT", act);
+			failures++;
+		}
+
+		/* Offline/unconfirmed valid IPv4 dest receiving a reply (HelloR/HelloC/CW) from verified IPv6 -> keep working IPv4 dest */
+		act = gbox_eval_incoming_ip(GBOX_DNS_MATCH, false, GBOX_DNS_MATCH, false, false, true, false, false, 1000, 0);
+		if(act != GBOX_IP_ACCEPT_KEEP)
+		{
+			test_failf("unconfirmed valid dest + verified reply from other family: got %d, expected ACCEPT_KEEP", act);
+			failures++;
+		}
+
+		/* DS-Lite / CGNAT: dead IPv4 dest (unconfirmed) receiving unsolicited HelloL from verified IPv6 -> adopt IPv6 */
+		act = gbox_eval_incoming_ip(GBOX_DNS_MATCH, false, GBOX_DNS_MATCH, false, false, false, false, false, 1000, 0);
+		if(act != GBOX_IP_ACCEPT_ADOPT)
+		{
+			test_failf("offline unconfirmed dest + unsolicited HelloL from IPv6: got %d, expected ACCEPT_ADOPT", act);
+			failures++;
+		}
+		/* Same even if peer was marked online by earlier unsolicited HelloL without any confirmed reply */
+		act = gbox_eval_incoming_ip(GBOX_DNS_MATCH, false, GBOX_DNS_MATCH, true, false, false, false, false, 1000, 0);
+		if(act != GBOX_IP_ACCEPT_ADOPT)
+		{
+			test_failf("online unconfirmed dest + repeated HelloL from IPv6: got %d, expected ACCEPT_ADOPT", act);
+			failures++;
+		}
+
+		/* Offline dual-stack peer: unconfirmed IPv6 dest + verified IPv4 HelloL -> adopt IPv4 */
+		act = gbox_eval_incoming_ip(GBOX_DNS_MATCH, true, GBOX_DNS_MATCH, false, false, false, false, false, 1000, 0);
+		if(act != GBOX_IP_ACCEPT_ADOPT)
+		{
+			test_failf("offline IPv6 dest + verified IPv4 source: got %d, expected ACCEPT_ADOPT", act);
+			failures++;
+		}
+
+		/* Offline peer whose old dest left DNS + verified new source -> adopt new source */
+		act = gbox_eval_incoming_ip(GBOX_DNS_MATCH, false, GBOX_DNS_NO_MATCH, false, false, false, false, false, 1000, 0);
+		if(act != GBOX_IP_ACCEPT_ADOPT)
+		{
+			test_failf("offline old dest stale + verified new IP: got %d, expected ACCEPT_ADOPT", act);
+			failures++;
+		}
+
+		/* Online peer whose old dest left DNS -> reconnect (and throttle rapid repeats) */
+		act = gbox_eval_incoming_ip(GBOX_DNS_MATCH, true, GBOX_DNS_NO_MATCH, true, true, false, false, false, 1000, 0);
+		if(act != GBOX_IP_RECONNECT)
+		{
+			test_failf("online genuine IP change: got %d, expected RECONNECT", act);
+			failures++;
+		}
+		act = gbox_eval_incoming_ip(GBOX_DNS_MATCH, true, GBOX_DNS_NO_MATCH, true, true, false, false, false, 1005, 1000);
+		if(act != GBOX_IP_DROP_THROTTLED)
+		{
+			test_failf("online IP change within throttle window: got %d, expected DROP_THROTTLED", act);
+			failures++;
+		}
+
+		/* Transient DNS error on incoming lookup: keep online previously-verified source, drop unverified without reconnect */
+		act = gbox_eval_incoming_ip(GBOX_DNS_ERROR, false, GBOX_DNS_NO_MATCH, true, true, false, true, false, 1000, 0);
+		if(act != GBOX_IP_ACCEPT_KEEP)
+		{
+			test_failf("DNS error on online previously-verified source: got %d, expected ACCEPT_KEEP", act);
+			failures++;
+		}
+		act = gbox_eval_incoming_ip(GBOX_DNS_ERROR, false, GBOX_DNS_NO_MATCH, true, true, false, false, false, 1000, 0);
+		if(act != GBOX_IP_DROP_THROTTLED)
+		{
+			test_failf("DNS error on unverified source: got %d, expected DROP_THROTTLED", act);
+			failures++;
+		}
+		/* Transient DNS error on proxy lookup must not replace a confirmed destination */
+		act = gbox_eval_incoming_ip(GBOX_DNS_MATCH, false, GBOX_DNS_ERROR, true, true, false, true, false, 1000, 0);
+		if(act != GBOX_IP_ACCEPT_KEEP)
+		{
+			test_failf("DNS error on proxy lookup with confirmed dest: got %d, expected ACCEPT_KEEP", act);
+			failures++;
+		}
+
+		/* Unverified source IP (genuine NO_MATCH) -> first triggers reconnect, repeats within 10s throttled, after 10s allowed */
+		act = gbox_eval_incoming_ip(GBOX_DNS_NO_MATCH, true, GBOX_DNS_MATCH, false, false, false, false, false, 1000, 0);
+		if(act != GBOX_IP_RECONNECT)
+		{
+			test_failf("unverified source first attempt: got %d, expected RECONNECT", act);
+			failures++;
+		}
+		act = gbox_eval_incoming_ip(GBOX_DNS_NO_MATCH, true, GBOX_DNS_MATCH, false, false, false, false, false, 1009, 1000);
+		if(act != GBOX_IP_DROP_THROTTLED)
+		{
+			test_failf("unverified source at +9s: got %d, expected DROP_THROTTLED", act);
+			failures++;
+		}
+		act = gbox_eval_incoming_ip(GBOX_DNS_NO_MATCH, true, GBOX_DNS_MATCH, false, false, false, false, false, 1010, 1000);
+		if(act != GBOX_IP_RECONNECT)
+		{
+			test_failf("unverified source at +10s: got %d, expected RECONNECT", act);
+			failures++;
+		}
+	}
+
+	/* 4. Hello retry & IPv6->IPv4 fast fallback timing */
+	{
+		enum gbox_hello_retry_action r;
+
+		/* Uninitialized -> INIT */
+		r = gbox_eval_hello_retry(false, false, false, false, false, true, false, false, 0, 180);
+		if(r != GBOX_RETRY_INIT)
+		{
+			test_failf("retry(uninit): got %d, expected INIT", r);
+			failures++;
+		}
+		/* Online or has_user or ignored -> NONE */
+		if(gbox_eval_hello_retry(true, true, false, false, false, true, true, false, 500, 180) != GBOX_RETRY_NONE ||
+		   gbox_eval_hello_retry(true, false, true, false, false, true, true, false, 500, 180) != GBOX_RETRY_NONE ||
+		   gbox_eval_hello_retry(true, false, false, true, false, true, true, false, 500, 180) != GBOX_RETRY_NONE)
+		{
+			test_failf("retry(online/has_user/ignored) expected NONE");
+			failures++;
+		}
+		/* Dual-stack IPv6 fast fallback at 10s, suppressed before 10s or after tried or with ipv4force */
+		if(gbox_eval_hello_retry(true, false, false, false, false, true, true, false, 9, 180) != GBOX_RETRY_NONE)
+		{
+			test_failf("retry(v6, 9s) expected NONE");
+			failures++;
+		}
+		if(gbox_eval_hello_retry(true, false, false, false, false, true, true, false, 10, 180) != GBOX_RETRY_IPV6_FALLBACK)
+		{
+			test_failf("retry(v6, 10s) expected IPV6_FALLBACK");
+			failures++;
+		}
+		if(gbox_eval_hello_retry(true, false, false, false, false, true, true, true, 10, 180) != GBOX_RETRY_NONE)
+		{
+			test_failf("retry(v6, already tried) expected NONE");
+			failures++;
+		}
+		if(gbox_eval_hello_retry(true, false, false, false, true, true, true, false, 10, 180) != GBOX_RETRY_NONE)
+		{
+			test_failf("retry(v6, ipv4force=1) expected NONE");
+			failures++;
+		}
+		/* Periodic retry at reconnect_interval */
+		if(gbox_eval_hello_retry(true, false, false, false, false, true, false, true, 179, 180) != GBOX_RETRY_NONE)
+		{
+			test_failf("retry(179s/180s) expected NONE");
+			failures++;
+		}
+		if(gbox_eval_hello_retry(true, false, false, false, false, true, false, true, 180, 180) != GBOX_RETRY_PERIODIC)
+		{
+			test_failf("retry(180s/180s) expected PERIODIC");
+			failures++;
+		}
+	}
+
+	return failures;
+}
+#endif
+
+static int run_net_sockaddr_tests(void)
+{
+	int failures = 0;
+	struct SOCKADDR sa;
+	IN_ADDR_T ip_in, ip_out;
+	socklen_t len;
+
+	/* IPv4 address round-trip through cs_sockaddr() / cs_sockaddr_ip() */
+	cs_inet_addr("127.0.0.1", &ip_in);
+	len = cs_sockaddr(&sa, &ip_in, 12345);
+	if(!len)
+	{
+		test_failf("cs_sockaddr(127.0.0.1) returned 0 (errno=%d)", errno);
+		failures++;
+	}
+	else
+	{
+		ip_out = cs_sockaddr_ip(&sa);
+		if(!IP_EQUAL(ip_in, ip_out))
+		{
+			test_failf("cs_sockaddr_ip(127.0.0.1) mismatch");
+			failures++;
+		}
+		if(ntohs(SIN_GET_PORT(sa)) != 12345)
+		{
+			test_failf("cs_sockaddr(127.0.0.1) port=%u, expected 12345", ntohs(SIN_GET_PORT(sa)));
+			failures++;
+		}
+	}
+
+#ifdef IPV6SUPPORT
+	/* Native IPv6 address round-trip when kernel IPv6 is available */
+	cs_inet_addr("2001:db8::42", &ip_in);
+	len = cs_sockaddr(&sa, &ip_in, 54321);
+	if(cs_ipv6_available())
+	{
+		if(len != sizeof(struct sockaddr_in6))
+		{
+			test_failf("cs_sockaddr(2001:db8::42) len=%u, expected %zu", (unsigned)len, sizeof(struct sockaddr_in6));
+			failures++;
+		}
+		else
+		{
+			struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&sa;
+			ip_out = cs_sockaddr_ip(&sa);
+			if(sin6->sin6_family != AF_INET6 || ntohs(sin6->sin6_port) != 54321 || !IP_EQUAL(ip_in, ip_out))
+			{
+				test_failf("cs_sockaddr(2001:db8::42) round-trip failed (family=%d port=%u)",
+					sin6->sin6_family, ntohs(sin6->sin6_port));
+				failures++;
+			}
+		}
+	}
+	else if(len != 0 || errno != EAFNOSUPPORT)
+	{
+		test_failf("cs_sockaddr(2001:db8::42) without kernel IPv6: len=%u errno=%d", (unsigned)len, errno);
+		failures++;
+	}
+#endif
+
+	return failures;
+}
+
 /* ========================================================================= */
 /*  Entry point                                                              */
 /* ========================================================================= */
@@ -3500,7 +4947,14 @@ int run_all_tests(void)
 	int failures = 0;
 
 	failures += run_suite("config: parsers & formatters",  run_config_parser_tests);
+	failures += run_suite("config: port tab bounds",       run_porttab_parser_tests);
 	failures += run_suite("config: mk_t formatting/leaks", run_mk_t_tests);
+#ifdef MODULE_GBOX
+	failures += run_suite("gbox: config parsing & bounds", run_gbox_config_tests);
+	failures += run_suite("gbox: decompression bounds",    run_gbox_decompress_tests);
+	failures += run_suite("gbox: IPv6/dual-stack policy",  run_gbox_network_policy_tests);
+#endif
+	failures += run_suite("net: cs_sockaddr round-trips",  run_net_sockaddr_tests);
 	failures += run_suite("core: b2i conversion",          run_b2i_tests);
 	failures += run_suite("core: cs_hexdump & cs_strncat", run_hexdump_tests);
 	failures += run_suite("core: b64decode termination",   run_b64decode_tests);
@@ -3514,8 +4968,12 @@ int run_all_tests(void)
 	failures += run_suite("core: reader cleanup sync",     run_reader_cleanup_sync_tests);
 #ifdef WITH_CARDREADER
 	failures += run_suite("reader: card_done lifecycle",   run_cardreader_card_done_tests);
+	failures += run_suite("reader: reset cancel & eject",  run_cardreader_reset_cancel_tests);
 #endif
 	failures += run_suite("emm: cross-reader cache dispatch", run_emm_cache_dispatch_tests);
+#ifdef MODULE_NEWCAMD
+	failures += run_suite("newcamd: default provid & bounds", run_newcamd_default_provid_tests);
+#endif
 
 	failures += run_suite("crypto: MD5 & MD5-crypt",       run_md5_tests);
 #ifdef TEST_HAS_SHA1

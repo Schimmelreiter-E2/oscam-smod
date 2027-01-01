@@ -15,7 +15,7 @@ instead of being lost.
  3 files changed, 41 insertions(+), 3 deletions(-)
 
 diff --git a/globals.h b/globals.h
-index 1990d5284e9ecf8bb53f24529009a04e3a2135c5..a25bbf1b5d61d8950a2b2ebe492eb569fe6fe2e4 100644
+index 1be922a517fe0a4e534748a8328b3287e79fcfd2..26d1496ffb0f6fc05b2a0af97ac343740287434e 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1851,6 +1851,8 @@ struct s_reader										// contains device info, reader info and card info
