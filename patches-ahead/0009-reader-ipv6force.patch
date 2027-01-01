@@ -9,7 +9,7 @@ Subject: reader: add ipv6force
  5 files changed, 21 insertions(+), 1 deletion(-)
 
 diff --git a/globals.h b/globals.h
-index 04836e906301921caa75e56719d6e465f893701c..df7e2851902e34a7e5683833fd8bbdb954e09fce 100644
+index 7f8358364987c93de5f190b9d8812fe286115179..d44f2d1661ba1a4642cd7b2b2ddd3ca395bd7ced 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1840,6 +1840,9 @@ struct s_reader										// contains device info, reader info and card info
@@ -23,10 +23,10 @@ index 04836e906301921caa75e56719d6e465f893701c..df7e2851902e34a7e5683833fd8bbdb9
  	uint8_t			addr_count;
  	uint8_t			addr_pos;						// the one in use
 diff --git a/module-webif.c b/module-webif.c
-index 35396f9efdb7786315859895a622d7f6078b6209..cd2a9b7ef7689492e5e6ca0147a70063918e1157 100644
+index bd670a1747ecfb25e99672bd681a22fc999979f0..7265632ca3ac96e6af6026312e284c42ced44dc5 100644
 --- a/module-webif.c
 +++ b/module-webif.c
-@@ -2800,6 +2800,10 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
+@@ -2802,6 +2802,10 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
  
  	// IPv4 force
  	tpl_addVar(vars, TPLADD, "IPV4FORCE", (rdr->ipv4force == 1) ? "checked" : "");

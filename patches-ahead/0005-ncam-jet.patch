@@ -1357,7 +1357,7 @@ index 0000000000000000000000000000000000000000..3b5caaaecc72e599fe87c604376fc509
 +
 +#endif
 diff --git a/globals.h b/globals.h
-index 1ac23e3d040aa58d7ab0a6e7c86be698510387ea..93b76b59d8b17c067a32720393ba9a46c7622096 100644
+index d1b07044d0c4556f3e31e2adb7545259528daf68..77a26971a88488bee86210406aed75c460c7f0ef 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1735,7 +1735,7 @@ struct s_reader										// contains device info, reader info and card info
@@ -1387,7 +1387,7 @@ index 1ac23e3d040aa58d7ab0a6e7c86be698510387ea..93b76b59d8b17c067a32720393ba9a46
  #ifdef MODULE_CCCAM
  	char			cc_version[7];					// cccam version
  	char			cc_build[7];					// cccam build number
-@@ -2758,7 +2769,9 @@ static inline bool caid_is_betacrypt(uint16_t caid) { return caid >> 8 == 0x17;
+@@ -2757,7 +2768,9 @@ static inline bool caid_is_betacrypt(uint16_t caid) { return caid >> 8 == 0x17;
  static inline bool caid_is_nagra(uint16_t caid) { return caid >> 8 == 0x18; }
  static inline bool caid_is_bulcrypt(uint16_t caid) { return caid == 0x5581 || caid == 0x4AEE; }
  static inline bool caid_is_dre(uint16_t caid) { return caid == 0x4AE0 || caid == 0x4AE1 || caid == 0x2710;}
@@ -1492,7 +1492,7 @@ index 321f19e8637a9fd938eff99205a9680310c2b35a..368743d5df47e352590a0257b777e842
  			if(openxcas_add_filter(openxcas_stream_id, OPENXCAS_FILTER_ECM, 0, 0xffff, openxcas_ecm_pid, mask, comp, (void *)azbox_openxcas_ecm_callback) < 0)
  			{
 diff --git a/module-dvbapi.c b/module-dvbapi.c
-index 14045a7669a68f294512969e72a9d70b562be72b..db0d162f61d25c1675ad6ec0943cad6882557185 100644
+index b6f5bb66a8d179aebdabedf4951c17fb74609bd6..eead9d54195b2855b21287e2e57b824d8f9f9f59 100644
 --- a/module-dvbapi.c
 +++ b/module-dvbapi.c
 @@ -2859,13 +2859,17 @@ int32_t dvbapi_start_descrambling(int32_t demux_id, int32_t pid, int8_t checked,
@@ -1515,7 +1515,7 @@ index 14045a7669a68f294512969e72a9d70b562be72b..db0d162f61d25c1675ad6ec0943cad68
  						3000,
  						TYPE_ECM);
  
-@@ -5779,7 +5783,7 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
+@@ -5797,7 +5801,7 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
  				return;
  			}
  
@@ -1524,7 +1524,7 @@ index 14045a7669a68f294512969e72a9d70b562be72b..db0d162f61d25c1675ad6ec0943cad68
  			{
  				cs_log_dbg(D_DVBAPI, "Received an ECM with invalid ecmtable ID %02X -> ignoring!", buffer[0]);
  				curpid->tries--;
-@@ -5805,7 +5809,7 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
+@@ -5823,7 +5827,7 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
  			}
  #endif
  			// wait for odd / even ecm change (only not for irdeto!)
@@ -1533,7 +1533,7 @@ index 14045a7669a68f294512969e72a9d70b562be72b..db0d162f61d25c1675ad6ec0943cad68
  			{
  				if(!(er = get_ecmtask()))
  				{
-@@ -5941,7 +5945,8 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
+@@ -5959,7 +5963,8 @@ void dvbapi_process_input(int32_t demux_id, int32_t filter_num, uint8_t *buffer,
  
  		// check for matching chid (unique ecm part in case of non-irdeto cas)
  		// plus added fix for seca2 monthly changing fakechid
@@ -1543,7 +1543,7 @@ index 14045a7669a68f294512969e72a9d70b562be72b..db0d162f61d25c1675ad6ec0943cad68
  		{
  			if(caid_is_irdeto(curpid->CAID))
  			{
-@@ -8505,7 +8510,14 @@ int32_t dvbapi_set_section_filter(int32_t demux_id, ECM_REQUEST *er, int32_t n)
+@@ -8532,7 +8537,14 @@ int32_t dvbapi_set_section_filter(int32_t demux_id, ECM_REQUEST *er, int32_t n)
  		ecmfilter = 0x80; // current processed ecm is odd, next will be filtered for even
  	}
  
@@ -1560,10 +1560,10 @@ index 14045a7669a68f294512969e72a9d70b562be72b..db0d162f61d25c1675ad6ec0943cad68
  		filter[0] = ecmfilter; // only accept new ecms (if previous odd, filter for even and vice versa)
  		mask[0] = 0xFF;
 diff --git a/module-webif.c b/module-webif.c
-index 4367b4b71e70747ab43467526236e9df58c72cee..b2a5b4da9903e43c13288a19b56d72f5982738f7 100644
+index 8c02ce2a667a6d97894ef5f3a8df47bad6caf15f..b7ad4f2920635ed6e85a0f72bd35928fb73ee8a2 100644
 --- a/module-webif.c
 +++ b/module-webif.c
-@@ -3340,6 +3340,21 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
+@@ -3342,6 +3342,21 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
  
  #endif
  
@@ -1651,7 +1651,7 @@ index 09593a5387540b8b296e7a01e44028841ce3be19..c1843ce239676126bf04e241eb8f5ea7
  	DEF_OPT_FUNC("boxkey"                         , 0,                                    boxkey_fn),
  	DEF_OPT_FUNC("rsakey"                         , 0,                                    rsakey_fn),
 diff --git a/oscam-ecm.c b/oscam-ecm.c
-index 69da0ca65b1c7247d847ec60d9d0b99fdaa6bd3f..1f6b0db3cae1d7f805a3c72caf42a54fbcb4b720 100644
+index b6579b0e7a40b5c62dcce189a98c379197967aff..97f84991a82c78487517ec133fde580939c4e9d8 100644
 --- a/oscam-ecm.c
 +++ b/oscam-ecm.c
 @@ -2061,6 +2061,18 @@ void request_cw_from_readers(ECM_REQUEST *er, uint8_t stop_stage)

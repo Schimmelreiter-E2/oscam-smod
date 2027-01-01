@@ -820,7 +820,7 @@ index 00a2a72dd6baecc8bfb503d4eddd2eb56a787f89..d3186cfd5b060ad4af5826b637926d5d
  override STD_DEFS += -D'CS_GIT_COMMIT="$(GIT_SHA)"'
  override STD_DEFS += -D'CS_BUILD_DATE="$(BUILD_DATE)"'
 diff --git a/globals.h b/globals.h
-index 245fe40e90c516afb729c5a64bb2b6994ee6154a..5e58ca0ed88c4de21fc81c605088dc10538600cf 100644
+index 665877f8df409d363f2004ab21531c57b9121f00..38f24bcfbcc4e0e6ae67b8c00a149235a8ca56dd 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1595,6 +1595,7 @@ struct s_reader										// contains device info, reader info and card info

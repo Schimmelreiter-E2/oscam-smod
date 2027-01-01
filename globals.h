@@ -372,7 +372,7 @@
 #define WIKI_URL				"https://git.streamboard.info/common/oscam/-/wikis"
 #define BOARD_URL				"https://github.com/Schimmelreiter-E2/oscam-smod/issues"
 #ifndef CS_VERSION
-#define CS_VERSION				"2.26.12-12100"
+#define CS_VERSION				"2.27.01-12107"
 #endif
 #ifndef CS_GIT_COMMIT
 #define CS_GIT_COMMIT			"a2b4c6d8"
@@ -2368,7 +2368,6 @@ struct s_config
 	int8_t			https_force_secure_mode;
 	int8_t			https_auto_create_cert;
 	char			*http_cert;
-	char			*http_help_lang;
 	char			*http_locale;
 	char			*http_oscam_label;
 	int32_t			http_emmu_clean;
