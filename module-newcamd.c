@@ -699,6 +699,7 @@ static int32_t connect_newcamd_server(void)
 	// 6. Set card inserted
 	cl->reader->tcp_connected = 2;
 	cl->reader->card_status = CARD_INSERTED;
+	reader_answered(cl->reader);
 	cl->reader->last_g = cl->reader->last_s = time((time_t *)0);
 
 	// Only after connect() on cl->udp_fd (Linux)

@@ -272,7 +272,7 @@ index d19938136625f0f0f99ae7a873f9c82eeaef55d9..fc90c940e57814310de1926b19cc6694
  		break
  	;;
 diff --git a/globals.h b/globals.h
-index 095acc8446ebf49f7ffa99df8de060a17eb582a6..f72e0c9e45e7ce178ed72a31b6807e2428869749 100644
+index 00b39f948f114d6a6547cb80f4ef751aded48399..93f68adbea38043d7f0abf90f754b3651fd260ca 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -368,26 +368,35 @@

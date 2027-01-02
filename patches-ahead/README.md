@@ -23,7 +23,7 @@ still gives the tree, and that oscam-master with the first patch builds.
 | `0010-client-hostname-all-addresses` | `hostname` and `httpdyndns` accept every address of the name |
 | `0011-lb-reconnect` | fix: load balancer blocked a reader after it had reconnected |
 | `0012-reader-return-to-ipv6` | a reader that had to use IPv4 tries IPv6 again after 5 minutes, less and less often if it keeps failing |
-| `0013-reader-udp-first-answer` | udp readers leave an address that has not answered at all after 5 seconds |
+| `0013-reader-first-answer` | readers leave an address of the server that does not answer |
 | `0014-resolve-keep-last-known` | the last known addresses are used when a name can't be resolved |
 | `0015-peer-ipv6-prefix` | `hostname` and `httpdyndns` accept the IPv6 prefix of the name, a /64 unless another one is set |
 | `0016-net-tcp-user-timeout` | a dead connection is noticed after 20 instead of 60 seconds |

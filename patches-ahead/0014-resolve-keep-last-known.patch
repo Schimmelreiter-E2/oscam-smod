@@ -174,7 +174,7 @@ index af4f66e21f662736321b12687033cd328374fbe0..cfcea353684051d05eb5839f449da050
  IN_ADDR_T get_null_ip(void);
  void set_null_ip(IN_ADDR_T *ip);
 diff --git a/oscam-reader.c b/oscam-reader.c
-index 1e0ad9c2e4da762f9c697f11c2d4acc2e49c8175..e7ce3464c216e67a10601662d63d3dcebd159cb9 100644
+index 8af70e4d10d5539a7a344ca8a327b6d109539bd5..6fce9cb1fa2a1f7fabf2d9180c4dfbd7e4663b71 100644
 --- a/oscam-reader.c
 +++ b/oscam-reader.c
 @@ -809,10 +809,6 @@ int32_t hostResolve(struct s_reader *rdr)
