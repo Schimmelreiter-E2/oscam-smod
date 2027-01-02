@@ -9,7 +9,7 @@ Subject: reader: add ipv6force
  5 files changed, 21 insertions(+), 1 deletion(-)
 
 diff --git a/globals.h b/globals.h
-index 7f8358364987c93de5f190b9d8812fe286115179..d44f2d1661ba1a4642cd7b2b2ddd3ca395bd7ced 100644
+index bfd569753481a2048354c06c55e84bd715c013ac..5febb2467844b9e25b75bfb6bc761eeaa13b2bf2 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1840,6 +1840,9 @@ struct s_reader										// contains device info, reader info and card info
@@ -23,7 +23,7 @@ index 7f8358364987c93de5f190b9d8812fe286115179..d44f2d1661ba1a4642cd7b2b2ddd3ca3
  	uint8_t			addr_count;
  	uint8_t			addr_pos;						// the one in use
 diff --git a/module-webif.c b/module-webif.c
-index bd670a1747ecfb25e99672bd681a22fc999979f0..7265632ca3ac96e6af6026312e284c42ced44dc5 100644
+index de66b4633a57f2c2040018fb1215c99e61590caf..132d190642e75b7191a0387a4494317cd29d4fb5 100644
 --- a/module-webif.c
 +++ b/module-webif.c
 @@ -2802,6 +2802,10 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
@@ -38,10 +38,10 @@ index bd670a1747ecfb25e99672bd681a22fc999979f0..7265632ca3ac96e6af6026312e284c42
  	// Fallback
  	tpl_addVar(vars, TPLADD, "FALLBACKCHECKED", (rdr->fallback == 1) ? "checked" : "");
 diff --git a/oscam-config-reader.c b/oscam-config-reader.c
-index 168733c957a168fb95c3e768153eb079da86ae5d..6aa56c3f43538264f0836738a02b9ba0583515e7 100644
+index 858f26d41f4bdb5e3469848a52b1e077b2389b07..3f27d388c91ef70508cf7522468c6def3a3ca3b5 100644
 --- a/oscam-config-reader.c
 +++ b/oscam-config-reader.c
-@@ -1240,6 +1240,9 @@ static const struct config_list reader_opts[] =
+@@ -1302,6 +1302,9 @@ static const struct config_list reader_opts[] =
  	DEF_OPT_FUNC("protocol"                       , 0,                                    protocol_fn),
  	DEF_OPT_FUNC("device"                         , 0,                                    device_fn),
  	DEF_OPT_UINT8("ipv4force"                     , OFS(ipv4force),                       0),

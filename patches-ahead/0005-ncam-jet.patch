@@ -1357,7 +1357,7 @@ index 0000000000000000000000000000000000000000..3b5caaaecc72e599fe87c604376fc509
 +
 +#endif
 diff --git a/globals.h b/globals.h
-index d1b07044d0c4556f3e31e2adb7545259528daf68..77a26971a88488bee86210406aed75c460c7f0ef 100644
+index 3e868a2c925566fba4eabcd73c8e7fb7406eae5c..86be850776282053ff3255ab751670fc13ef8d72 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1735,7 +1735,7 @@ struct s_reader										// contains device info, reader info and card info
@@ -1387,7 +1387,7 @@ index d1b07044d0c4556f3e31e2adb7545259528daf68..77a26971a88488bee86210406aed75c4
  #ifdef MODULE_CCCAM
  	char			cc_version[7];					// cccam version
  	char			cc_build[7];					// cccam build number
-@@ -2757,7 +2768,9 @@ static inline bool caid_is_betacrypt(uint16_t caid) { return caid >> 8 == 0x17;
+@@ -2758,7 +2769,9 @@ static inline bool caid_is_betacrypt(uint16_t caid) { return caid >> 8 == 0x17;
  static inline bool caid_is_nagra(uint16_t caid) { return caid >> 8 == 0x18; }
  static inline bool caid_is_bulcrypt(uint16_t caid) { return caid == 0x5581 || caid == 0x4AEE; }
  static inline bool caid_is_dre(uint16_t caid) { return caid == 0x4AE0 || caid == 0x4AE1 || caid == 0x2710;}
@@ -1560,10 +1560,10 @@ index b6f5bb66a8d179aebdabedf4951c17fb74609bd6..eead9d54195b2855b21287e2e57b824d
  		filter[0] = ecmfilter; // only accept new ecms (if previous odd, filter for even and vice versa)
  		mask[0] = 0xFF;
 diff --git a/module-webif.c b/module-webif.c
-index 8c02ce2a667a6d97894ef5f3a8df47bad6caf15f..b7ad4f2920635ed6e85a0f72bd35928fb73ee8a2 100644
+index b6cd0e03a8d7401aa14a0f8bc3f876d247933134..996c33e4fbce11e4da62e0064c55fd39068baf82 100644
 --- a/module-webif.c
 +++ b/module-webif.c
-@@ -3342,6 +3342,21 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
+@@ -3343,6 +3343,21 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
  
  #endif
  
@@ -1586,7 +1586,7 @@ index 8c02ce2a667a6d97894ef5f3a8df47bad6caf15f..b7ad4f2920635ed6e85a0f72bd35928f
  	tpl_printf(vars, TPLADD, "CCCMAXHOPS",   "%d", rdr->cc_maxhops);
  	tpl_printf(vars, TPLADD, "CCCMINDOWN",   "%d", rdr->cc_mindown);
 diff --git a/oscam-config-reader.c b/oscam-config-reader.c
-index 09593a5387540b8b296e7a01e44028841ce3be19..c1843ce239676126bf04e241eb8f5ea728c90aac 100644
+index d34614937a23321cadb063a28694c00877b0634f..9b0aab5aad869b0fa8cb90daaa53dd12a09aaf5b 100644
 --- a/oscam-config-reader.c
 +++ b/oscam-config-reader.c
 @@ -232,6 +232,39 @@ static void boxid_fn(const char *token, char *value, void *setting, FILE *f)
@@ -1638,7 +1638,7 @@ index 09593a5387540b8b296e7a01e44028841ce3be19..c1843ce239676126bf04e241eb8f5ea7
  		{
  			rdr->boxkey_length = 0;
  			memset(rdr->boxkey, 0, sizeof(rdr->boxkey));
-@@ -1277,6 +1310,11 @@ static const struct config_list reader_opts[] =
+@@ -1339,6 +1372,11 @@ static const struct config_list reader_opts[] =
  	DEF_OPT_FUNC("stbid"                          , 0,                                    stbid_fn),
  	DEF_OPT_FUNC("tongfang3_deskey"               , 0,                                    tongfang3_deskey_fn),
  #endif

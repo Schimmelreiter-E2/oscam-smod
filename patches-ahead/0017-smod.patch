@@ -272,7 +272,7 @@ index d19938136625f0f0f99ae7a873f9c82eeaef55d9..fc90c940e57814310de1926b19cc6694
  		break
  	;;
 diff --git a/globals.h b/globals.h
-index 0a630383640e6b8730a30aa6a3ebede0b2d7d4f1..665877f8df409d363f2004ab21531c57b9121f00 100644
+index 095acc8446ebf49f7ffa99df8de060a17eb582a6..f72e0c9e45e7ce178ed72a31b6807e2428869749 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -368,26 +368,35 @@
@@ -285,7 +285,7 @@ index 0a630383640e6b8730a30aa6a3ebede0b2d7d4f1..665877f8df409d363f2004ab21531c57
 -#define BOARD_URL				"https://board.streamboard.tv"
 +#define BOARD_URL				"https://github.com/Schimmelreiter-E2/oscam-smod/issues"
  #ifndef CS_VERSION
- #define CS_VERSION				"2.27.01-12107"
+ #define CS_VERSION				"2.27.01-12109"
  #endif
  #ifndef CS_GIT_COMMIT
  #define CS_GIT_COMMIT			"a2b4c6d8"
@@ -316,10 +316,10 @@ index 0a630383640e6b8730a30aa6a3ebede0b2d7d4f1..665877f8df409d363f2004ab21531c57
  #ifndef CS_LOGFILE
  #define CS_LOGFILE				"/var/log/oscam.log"
 diff --git a/module-webif.c b/module-webif.c
-index 09b6390b25663100bdc718a1d7467b261d725c56..8e5c83e0f940cb4866e3f7b0df00bd50a06b8b5e 100644
+index e69d07c7b62beade8a06df657fbc29df62131de1..065b4e39ad92a1f185a2a1a2c8c1834f94b5bb64 100644
 --- a/module-webif.c
 +++ b/module-webif.c
-@@ -6919,7 +6919,7 @@ static char *send_oscam_status(struct templatevars * vars, struct uriparams * pa
+@@ -6920,7 +6920,7 @@ static char *send_oscam_status(struct templatevars * vars, struct uriparams * pa
  	tpl_addVar(vars, TPLADD, "DISPLAYREADERINFO", cfg.http_showreaderinfo ? "visible" : "hidden");
  	tpl_addVar(vars, TPLADD, "DISPLAYLOADINFO", cfg.http_showloadinfo ?"visible" : "hidden");
  	tpl_addVar(vars, TPLADD, "DISPLAYECMINFO", cfg.http_showecminfo ? "visible" : "hidden");
@@ -328,7 +328,7 @@ index 09b6390b25663100bdc718a1d7467b261d725c56..8e5c83e0f940cb4866e3f7b0df00bd50
  
  	if(!apicall && cfg.http_showcacheexinfo == 1 && config_enabled(CS_CACHEEX))
  	{
-@@ -10976,6 +10976,9 @@ static int32_t process_request(FILE * f, IN_ADDR_T in)
+@@ -10977,6 +10977,9 @@ static int32_t process_request(FILE * f, IN_ADDR_T in)
  			tpl_addVar(vars, TPLADD, "WIKIINTERNALVAR", "");
  #endif
  			tpl_addVar(vars, TPLADD, "CS_VERSION", CS_VERSION);

@@ -820,7 +820,7 @@ index 00a2a72dd6baecc8bfb503d4eddd2eb56a787f89..d3186cfd5b060ad4af5826b637926d5d
  override STD_DEFS += -D'CS_GIT_COMMIT="$(GIT_SHA)"'
  override STD_DEFS += -D'CS_BUILD_DATE="$(BUILD_DATE)"'
 diff --git a/globals.h b/globals.h
-index 665877f8df409d363f2004ab21531c57b9121f00..38f24bcfbcc4e0e6ae67b8c00a149235a8ca56dd 100644
+index f72e0c9e45e7ce178ed72a31b6807e2428869749..0e0b43608b2c9f79d0ad9bcfdcac3e0517d45ebf 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1595,6 +1595,7 @@ struct s_reader										// contains device info, reader info and card info
@@ -832,10 +832,10 @@ index 665877f8df409d363f2004ab21531c57b9121f00..38f24bcfbcc4e0e6ae67b8c00a149235
  	struct s_client	*client;						// pointer to 'r'client this reader is running in
  	struct s_client	*cleanup_client;				// client owning reader teardown until free_client() completes
 diff --git a/oscam-config-reader.c b/oscam-config-reader.c
-index 6aa56c3f43538264f0836738a02b9ba0583515e7..8eab8bf090543110b4bed62eb6c1da5900419524 100644
+index 3f27d388c91ef70508cf7522468c6def3a3ca3b5..2e7c02fd05f81c214e48297db1d33b9f79347a2e 100644
 --- a/oscam-config-reader.c
 +++ b/oscam-config-reader.c
-@@ -1465,6 +1465,7 @@ static const struct config_list reader_opts[] =
+@@ -1528,6 +1528,7 @@ static const struct config_list reader_opts[] =
  	DEF_OPT_INT8("deprecated"                     , OFS(deprecated),                      0),
  #endif
  	DEF_OPT_INT8("audisabled"                     , OFS(audisabled),                      0),

@@ -29,7 +29,7 @@ Needs the patch oscam-emu (file menu of the WebIF).
  13 files changed, 344 insertions(+), 24 deletions(-)
 
 diff --git a/globals.h b/globals.h
-index 77a26971a88488bee86210406aed75c460c7f0ef..d12f1c5ad7152a693ed9ffa8e5b74a15f434e398 100644
+index 86be850776282053ff3255ab751670fc13ef8d72..459d195f5d6e0540ce0c0e97c58c4ca4e7d1ae7f 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -1828,10 +1828,12 @@ struct s_reader										// contains device info, reader info and card info
@@ -45,7 +45,7 @@ index 77a26971a88488bee86210406aed75c460c7f0ef..d12f1c5ad7152a693ed9ffa8e5b74a15
  	int8_t			tcp_connected;
  	int32_t			tcp_ito;						// inactivity timeout
  	int32_t			tcp_rto;						// reconnect timeout
-@@ -2401,6 +2403,7 @@ struct s_config
+@@ -2402,6 +2404,7 @@ struct s_config
  	uint8_t			cc_fixed_nodeid[8];
  	uint32_t		cc_recv_timeout;				// The poll() timeout parameter in ms. Default: DEFAULT_CC_RECV_TIMEOUT (2000 ms).
  #endif
@@ -241,7 +241,7 @@ index df1b730b6a7b4dd3df5593628b05e00e59a7c3de..5d67fdec4d36b97d3cd058aaadd5a524
  
  #endif
 diff --git a/module-webif.c b/module-webif.c
-index b7ad4f2920635ed6e85a0f72bd35928fb73ee8a2..bd670a1747ecfb25e99672bd681a22fc999979f0 100644
+index 996c33e4fbce11e4da62e0064c55fd39068baf82..de66b4633a57f2c2040018fb1215c99e61590caf 100644
 --- a/module-webif.c
 +++ b/module-webif.c
 @@ -272,9 +272,10 @@ static void tpl_add_group_limit_vars(struct templatevars *vars)
@@ -267,7 +267,7 @@ index b7ad4f2920635ed6e85a0f72bd35928fb73ee8a2..bd670a1747ecfb25e99672bd681a22fc
  	tpl_printf(vars, TPLADD, "TMP", "MINIMIZECARDSELECTED%d", cfg.cc_minimize_cards);
  	tpl_addVar(vars, TPLADD, tpl_getVar(vars, "TMP"), "selected");
  
-@@ -3363,6 +3367,7 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
+@@ -3364,6 +3368,7 @@ static char *send_oscam_reader_config(struct templatevars *vars, struct uriparam
  	tpl_printf(vars, TPLADD, "CCCRESHARE",   "%d", rdr->cc_reshare);
  	tpl_printf(vars, TPLADD, "RESHARE",      "%d", cfg.cc_reshare);
  	tpl_printf(vars, TPLADD, "CCCRECONNECT", "%d", rdr->cc_reconnect);
@@ -275,7 +275,7 @@ index b7ad4f2920635ed6e85a0f72bd35928fb73ee8a2..bd670a1747ecfb25e99672bd681a22fc
  
  	if(rdr->cc_want_emu)
  		{ tpl_addVar(vars, TPLADD, "CCCWANTEMUCHECKED", "checked"); }
-@@ -4425,7 +4430,12 @@ static void webif_add_client_proto(struct templatevars *vars, struct s_client *c
+@@ -4426,7 +4431,12 @@ static void webif_add_client_proto(struct templatevars *vars, struct s_client *c
  			tpl_printf(vars, TPLADD, "CLIENTPROTOSORT", "%s (%s-%s)", proto, enc_ver, enc_bld);
  			if(is_multics)
  			{
@@ -289,7 +289,7 @@ index b7ad4f2920635ed6e85a0f72bd35928fb73ee8a2..bd670a1747ecfb25e99672bd681a22fc
  			}
  #if defined(CS_CACHEEX_AIO) && defined(CS_CACHEEX)
  			else if(aio_state)
-@@ -4444,7 +4454,7 @@ static void webif_add_client_proto(struct templatevars *vars, struct s_client *c
+@@ -4445,7 +4455,7 @@ static void webif_add_client_proto(struct templatevars *vars, struct s_client *c
  				char picon_name[64];
  				if(is_multics)
  				{
@@ -298,7 +298,7 @@ index b7ad4f2920635ed6e85a0f72bd35928fb73ee8a2..bd670a1747ecfb25e99672bd681a22fc
  					snprintf(picon_name, sizeof(picon_name), "%s_r_%d", picon_proto, mrev);
  					if(picon_exists(picon_name))
  					{
-@@ -8170,8 +8180,9 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
+@@ -8171,8 +8181,9 @@ static char *send_oscam_files(struct templatevars * vars, struct uriparams * par
  		{ "expired.info",    MNU_GBX_FEXPINF,   FTYPE_GBOX },     // id 28
  		{ "info.log",        MNU_GBX_INFOLOG,   FTYPE_GBOX },     // id 29
  #endif
@@ -330,10 +330,10 @@ index 33af2a9c0bb18da5f370107fd07318d23cc442da..91767a51ac4a11c13d3b42b9c8cea61d
  
  #ifdef MODULE_PANDORA
 diff --git a/oscam-config-reader.c b/oscam-config-reader.c
-index c1843ce239676126bf04e241eb8f5ea728c90aac..168733c957a168fb95c3e768153eb079da86ae5d 100644
+index 9b0aab5aad869b0fa8cb90daaa53dd12a09aaf5b..858f26d41f4bdb5e3469848a52b1e077b2389b07 100644
 --- a/oscam-config-reader.c
 +++ b/oscam-config-reader.c
-@@ -1441,6 +1441,7 @@ static const struct config_list reader_opts[] =
+@@ -1504,6 +1504,7 @@ static const struct config_list reader_opts[] =
  	DEF_OPT_INT8("cccreshare"                     , OFS(cc_reshare),                      DEFAULT_CC_RESHARE),
  	DEF_OPT_INT32("cccreconnect"                  , OFS(cc_reconnect),                    DEFAULT_CC_RECONNECT),
  	DEF_OPT_INT8("ccchop"                         , OFS(cc_hop),                          0),
@@ -341,7 +341,7 @@ index c1843ce239676126bf04e241eb8f5ea728c90aac..168733c957a168fb95c3e768153eb079
  #endif
  #ifdef MODULE_GHTTP
  	DEF_OPT_UINT8("use_ssl"                       , OFS(ghttp_use_ssl),                   0),
-@@ -1558,7 +1559,7 @@ static bool reader_check_setting(const struct config_list *UNUSED(clist), void *
+@@ -1624,7 +1625,7 @@ static bool reader_check_setting(const struct config_list *UNUSED(clist), void *
  	static const char *cccam_settings[] =
  	{
  		"cccversion", "cccmaxhops", "cccmindown", "cccwantemu", "ccckeepalive",
@@ -350,7 +350,7 @@ index c1843ce239676126bf04e241eb8f5ea728c90aac..168733c957a168fb95c3e768153eb079
  		0
  	};
  	// Special settings for CCCAM
-@@ -1652,10 +1653,13 @@ static int32_t load_readerdb(LLIST **out_readers)
+@@ -1718,10 +1719,13 @@ static int32_t load_readerdb(LLIST **out_readers)
  		return 1;
  	}
  
@@ -365,7 +365,7 @@ index c1843ce239676126bf04e241eb8f5ea728c90aac..168733c957a168fb95c3e768153eb079
  		NULLFREE(token);
  		fclose(fp);
  		return 1;
-@@ -1697,6 +1701,24 @@ static int32_t load_readerdb(LLIST **out_readers)
+@@ -1763,6 +1767,24 @@ static int32_t load_readerdb(LLIST **out_readers)
  	}
  	NULLFREE(token);
  	LL_ITER itr = ll_iter_create(readers);
@@ -390,7 +390,7 @@ index c1843ce239676126bf04e241eb8f5ea728c90aac..168733c957a168fb95c3e768153eb079
  	while((rdr = ll_iter_next(&itr))) // build active readers list
  	{
  		reader_fixups_fn(rdr);
-@@ -1792,7 +1814,7 @@ int32_t write_server(void)
+@@ -1858,7 +1880,7 @@ int32_t write_server(void)
  	LL_ITER itr = ll_iter_create(configured_readers);
  	while((rdr = ll_iter_next(&itr)))
  	{
@@ -618,10 +618,10 @@ index de0ecb77a99a6f71eb870f1d95d150e70cc6da7a..739a3d4b14986a91648d7bf2f1fb7066
 +	cs_log("%d reader(s) loaded from CCcam config file %s", count, cfg.cc_cfgfile);
 +}
 diff --git a/oscam-config.h b/oscam-config.h
-index 801e2719ef5eb27c512d440fd8c95695997c9f52..c122606b7c7ccd2f7db06f13dd4bf647505a13d3 100644
+index ce09986dee604cf99561be6b3806c8db59fb271d..c045b10cf4adbf6800713f9fc1022cb129257c3a 100644
 --- a/oscam-config.h
 +++ b/oscam-config.h
-@@ -76,5 +76,6 @@ enum ftab_fn
+@@ -80,5 +80,6 @@ enum ftab_fn
  };
  
  void ftab_fn(const char *token, char *value, void *setting, long ftab_type, FILE *f);
