@@ -101,10 +101,10 @@ index e0f7fe0fbd060b10c9550fcf0d9f8b23ab7f9261..03365da6ead36137feb4e56556e8950b
  	  expiration date for account, default:none
  
 diff --git a/globals.h b/globals.h
-index 26d1496ffb0f6fc05b2a0af97ac343740287434e..0a630383640e6b8730a30aa6a3ebede0b2d7d4f1 100644
+index 9cadde96ddf851d3adeaf3a76fae1703ee67261c..095acc8446ebf49f7ffa99df8de060a17eb582a6 100644
 --- a/globals.h
 +++ b/globals.h
-@@ -2352,6 +2352,7 @@ struct s_config
+@@ -2353,6 +2353,7 @@ struct s_config
  	struct s_ip		*http_allowed;
  	int8_t			http_readonly;
  	IN_ADDR_T		http_dynip[MAX_HTTP_DYNDNS][MAX_HOST_ADDR];
@@ -113,10 +113,10 @@ index 26d1496ffb0f6fc05b2a0af97ac343740287434e..0a630383640e6b8730a30aa6a3ebede0
  	int8_t			http_use_ssl;
  	int8_t			https_force_secure_mode;
 diff --git a/module-webif.c b/module-webif.c
-index e09690f1317bb72f1b93098ff6f7d464ea773b27..09b6390b25663100bdc718a1d7467b261d725c56 100644
+index 5270da435a23d68357d030947c7e0ef52f046990..e69d07c7b62beade8a06df657fbc29df62131de1 100644
 --- a/module-webif.c
 +++ b/module-webif.c
-@@ -10085,7 +10085,7 @@ static int8_t check_httpip_locked(IN_ADDR_T addr)
+@@ -10086,7 +10086,7 @@ static int8_t check_httpip_locked(IN_ADDR_T addr)
  	{
  		for(k = 0; k < MAX_HOST_ADDR; k++)
  		{
@@ -125,7 +125,7 @@ index e09690f1317bb72f1b93098ff6f7d464ea773b27..09b6390b25663100bdc718a1d7467b26
  				{ return 1; }
  		}
  	}
-@@ -10098,6 +10098,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+@@ -10099,6 +10099,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
  	int8_t i;
  	bool need_resolve = false;
  	char hosts[MAX_HTTP_DYNDNS][64];
@@ -133,7 +133,7 @@ index e09690f1317bb72f1b93098ff6f7d464ea773b27..09b6390b25663100bdc718a1d7467b26
  	IN_ADDR_T resolved[MAX_HTTP_DYNDNS][MAX_HOST_ADDR];
  	struct SOCKADDR list[MAX_HOST_ADDR];
  
-@@ -10119,6 +10120,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+@@ -10120,6 +10121,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
  		{ return 0; }
  
  	memset(hosts, 0, sizeof(hosts));
@@ -141,7 +141,7 @@ index e09690f1317bb72f1b93098ff6f7d464ea773b27..09b6390b25663100bdc718a1d7467b26
  	memset(resolved, 0, sizeof(resolved));
  
  	cs_readlock(__func__, &http_lock);
-@@ -10139,6 +10141,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+@@ -10140,6 +10142,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
  	{
  		if(hosts[i][0])
  		{
@@ -149,7 +149,7 @@ index e09690f1317bb72f1b93098ff6f7d464ea773b27..09b6390b25663100bdc718a1d7467b26
  			int32_t k, n = cs_resolve_keep(hosts[i], false, list);
  			for(k = 0; k < n; k++)
  			{
-@@ -10150,6 +10153,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
+@@ -10151,6 +10154,7 @@ static int8_t check_httpdyndns(IN_ADDR_T addr)
  
  	SAFE_MUTEX_LOCK(&webif_dyndns_lock);
  	memcpy(cfg.http_dynip, resolved, sizeof(cfg.http_dynip));

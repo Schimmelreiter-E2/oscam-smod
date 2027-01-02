@@ -801,7 +801,7 @@ index 0e6dcc64ff1b6d1be0ca462809c536094e37eac2..1748083516c4c1eb0ad5ce399f8d6d76
  {
  	ULONG rv;
 diff --git a/globals.h b/globals.h
-index 2013bff9fd7af08d1a5eb15434526e5d2472ffc9..b89de90fbfe276f323213487e7d38e17feba058a 100644
+index 254c70c4e5139d7785c5df42616bad6c1d2e40c4..d478f77cfca0da48a50cd3327e8e00674ff1add5 100644
 --- a/globals.h
 +++ b/globals.h
 @@ -151,7 +151,7 @@
@@ -986,7 +986,7 @@ index 0000000000000000000000000000000000000000..7ec0103194ed0fdb3c6b06964191d6d4
 +
 +#endif
 diff --git a/oscam-config-reader.c b/oscam-config-reader.c
-index c45133117525a80703396ffeaa652c16b8f28e48..2d120de06701266db50d125121a8542a648572ef 100644
+index 6303de4db8b0eaee6151409c4b66f777a9b16976..1414ee61ee37c6168302b7c179173df499734091 100644
 --- a/oscam-config-reader.c
 +++ b/oscam-config-reader.c
 @@ -12,6 +12,8 @@
@@ -998,7 +998,7 @@ index c45133117525a80703396ffeaa652c16b8f28e48..2d120de06701266db50d125121a8542a
  #ifdef MODULE_GBOX
  #include "module-gbox.h"
  #endif
-@@ -1580,7 +1582,11 @@ static int32_t load_readerdb(LLIST **out_readers)
+@@ -1646,7 +1648,11 @@ static int32_t load_readerdb(LLIST **out_readers)
  {
  	FILE *fp = open_config_file(cs_srvr);
  	if(!fp)
