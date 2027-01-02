@@ -1552,7 +1552,6 @@ table#cachexstats {
 			height:1.5em; 
 			position: relative;
 			padding-left: 50%;
-			background-color: #E7E7E7;
 		}
 		
 		table.readers td:before { 
@@ -1565,23 +1564,6 @@ table#cachexstats {
 			padding-right: 10px; 
 			white-space: nowrap;
 		}
-		/* For tr hover */
-		.readers tr:nth-child(odd):hover td {
-			background-color:#D3D3D3;
-			color:#333
-		}
-		.readers tr:nth-child(even):hover td {
-			background-color:#E7E7E7;
-			color:#333
-		}
-		.readers tr:nth-child(odd):hover a {
-			color:#050840
-		}
-		.readers tr:nth-child(even):hover a {
-			color:#050840
-		}
-		/* For each odd "row" */
-		table.readers tr:nth-child(odd) td {background-color: #D3D3D3}
 		/* Label the data for table in readers, hide all other columns, action buttons in the last line */
 		table.readers th:nth-child(1){height:30px;margin-bottom:5px}
 		table.readers td { display:none }
@@ -1629,23 +1611,6 @@ table#cachexstats {
 			padding-right: 10px; 
 			white-space: nowrap;
 		}
-		/* For tr hover */
-		.users tr:nth-child(odd):hover td {
-			background-color:#E7E7E7;
-			color:#333
-		}
-		.users tr:nth-child(even):hover td {
-			background-color:#E7E7E7;
-			color:#333
-		}
-		.users tr:nth-child(odd):hover a {
-			color:#050840
-		}
-		.users tr:nth-child(even):hover a {
-			color:#050840
-		}
-		/* For each odd "row" */
-		table.users tr:nth-child(odd) td {}
 		/* Label the data for table in users, hide all other columns, action buttons in the last line */
 		table.users th:nth-child(1){height:30px;margin-bottom:5px}
 		table.users td { display:none }
@@ -1660,6 +1625,27 @@ table#cachexstats {
 		table.users td.usercol9:before { content: "ECM OK";font-weight:bold }
 		table.users td.usercol10:before { content: "ECM NOK";font-weight:bold }
 		table.users td.usercol14:before { content: "ECM CACHE";font-weight:bold }
+
+	/* Colors of the entries in readers.html and userconfig.html: the status as on the
+	 * desktop, also while touched, and every other entry a bit darker */
+		table.readers tbody tr[id] td,
+		table.readers tbody tr[id]:hover td,
+		table.users tbody tr[id] td,
+		table.users tbody tr[id]:hover td { background-color:#E7E7E7;color:#333;filter:none }
+		table.readers tbody tr[id].r_undefined td,
+		table.readers tbody tr[id].r_undefined:hover td,
+		table.users tbody tr[id].connected td,
+		table.users tbody tr[id].connected:hover td { background-color:#FFA }
+		table.readers tbody tr[id].r_connected td,
+		table.readers tbody tr[id].r_connected:hover td { background-color:#BCFFAD }
+		table.users tbody tr[id].online td,
+		table.users tbody tr[id].online:hover td { background-color:#BFA }
+		table.users tbody tr[id].expired td,
+		table.users tbody tr[id].expired:hover td { background-color:#FBA }
+		table.readers tbody tr[id]:nth-child(odd) td,
+		table.users tbody tr[id]:nth-child(odd) td { background-image:linear-gradient(rgba(0,0,0,0.1),rgba(0,0,0,0.1)) }
+		table.readers tbody tr:hover td a,
+		table.users tbody tr:hover td a { color:#005BB2 }
 
 /* **************** 9. DIV */
 /* pre_autoconf.html, pre_shutdown.html */
