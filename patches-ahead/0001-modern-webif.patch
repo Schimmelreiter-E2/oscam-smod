@@ -6,12 +6,12 @@ Only webif/include/css.css and one line in header_short.html (viewport)
 are touched: oscam-master with this patch alone is OSCam with the modern
 WebIF.
 ---
- webif/include/css.css           | 1610 +++++++++++++++++++++++++++++++++++++++++------------------
+ webif/include/css.css           | 1596 +++++++++++++++++++++++++++++++++++++++++------------------
  webif/include/header_short.html |    1 +
- 2 files changed, 1135 insertions(+), 476 deletions(-)
+ 2 files changed, 1121 insertions(+), 476 deletions(-)
 
 diff --git a/webif/include/css.css b/webif/include/css.css
-index 375e9a5f545f6840076e82f7fbddd935fb2102b5..cdb33067560074e42f9845d6175eddeb39641c40 100644
+index 375e9a5f545f6840076e82f7fbddd935fb2102b5..ea9c9f82d5900f4e263eae3da4f92888c1fe7c08 100644
 --- a/webif/include/css.css
 +++ b/webif/include/css.css
 @@ -1,95 +1,73 @@
@@ -1571,7 +1571,7 @@ index 375e9a5f545f6840076e82f7fbddd935fb2102b5..cdb33067560074e42f9845d6175eddeb
  }
  /* **************** 19. FILE MENU */
  /* For filemenu - change dropdown menu */
-@@ -1101,62 +1296,524 @@ div.bar {
+@@ -1101,62 +1296,510 @@ div.bar {
  	opacity:1;
  	filter:alpha(opacity=100)
  }
@@ -1742,7 +1742,7 @@ index 375e9a5f545f6840076e82f7fbddd935fb2102b5..cdb33067560074e42f9845d6175eddeb
 +	table.status {
 +		display:block;
 +		overflow-x:auto
-+	}
+ 	}
 +
 +/* **************** 2. BASIC SETTINGS - BODY,P,H4 */
 +/* pre_shutdown.html */
@@ -1818,7 +1818,7 @@ index 375e9a5f545f6840076e82f7fbddd935fb2102b5..cdb33067560074e42f9845d6175eddeb
 +		text-align:left;
 +		margin:auto;
 +		width:60%
- 	}
++	}
 +	li.developed {
 +		font-size:1.3em
 +	}
@@ -1854,7 +1854,6 @@ index 375e9a5f545f6840076e82f7fbddd935fb2102b5..cdb33067560074e42f9845d6175eddeb
 +			height:1.5em; 
 +			position: relative;
 +			padding-left: 50%;
-+			background-color: #E7E7E7;
 +		}
 +		
 +		table.readers td:before { 
@@ -1867,23 +1866,6 @@ index 375e9a5f545f6840076e82f7fbddd935fb2102b5..cdb33067560074e42f9845d6175eddeb
 +			padding-right: 10px; 
 +			white-space: nowrap;
 +		}
-+		/* For tr hover */
-+		.readers tr:nth-child(odd):hover td {
-+			background-color:#D3D3D3;
-+			color:#333
-+		}
-+		.readers tr:nth-child(even):hover td {
-+			background-color:#E7E7E7;
-+			color:#333
-+		}
-+		.readers tr:nth-child(odd):hover a {
-+			color:#050840
-+		}
-+		.readers tr:nth-child(even):hover a {
-+			color:#050840
-+		}
-+		/* For each odd "row" */
-+		table.readers tr:nth-child(odd) td {background-color: #D3D3D3}
 +		/* Label the data for table in readers, hide all other columns, action buttons in the last line */
 +		table.readers th:nth-child(1){height:30px;margin-bottom:5px}
 +		table.readers td { display:none }
@@ -1931,23 +1913,6 @@ index 375e9a5f545f6840076e82f7fbddd935fb2102b5..cdb33067560074e42f9845d6175eddeb
 +			padding-right: 10px; 
 +			white-space: nowrap;
 +		}
-+		/* For tr hover */
-+		.users tr:nth-child(odd):hover td {
-+			background-color:#E7E7E7;
-+			color:#333
-+		}
-+		.users tr:nth-child(even):hover td {
-+			background-color:#E7E7E7;
-+			color:#333
-+		}
-+		.users tr:nth-child(odd):hover a {
-+			color:#050840
-+		}
-+		.users tr:nth-child(even):hover a {
-+			color:#050840
-+		}
-+		/* For each odd "row" */
-+		table.users tr:nth-child(odd) td {}
 +		/* Label the data for table in users, hide all other columns, action buttons in the last line */
 +		table.users th:nth-child(1){height:30px;margin-bottom:5px}
 +		table.users td { display:none }
@@ -1962,6 +1927,27 @@ index 375e9a5f545f6840076e82f7fbddd935fb2102b5..cdb33067560074e42f9845d6175eddeb
 +		table.users td.usercol9:before { content: "ECM OK";font-weight:bold }
 +		table.users td.usercol10:before { content: "ECM NOK";font-weight:bold }
 +		table.users td.usercol14:before { content: "ECM CACHE";font-weight:bold }
++
++	/* Colors of the entries in readers.html and userconfig.html: the status as on the
++	 * desktop, also while touched, and every other entry a bit darker */
++		table.readers tbody tr[id] td,
++		table.readers tbody tr[id]:hover td,
++		table.users tbody tr[id] td,
++		table.users tbody tr[id]:hover td { background-color:#E7E7E7;color:#333;filter:none }
++		table.readers tbody tr[id].r_undefined td,
++		table.readers tbody tr[id].r_undefined:hover td,
++		table.users tbody tr[id].connected td,
++		table.users tbody tr[id].connected:hover td { background-color:#FFA }
++		table.readers tbody tr[id].r_connected td,
++		table.readers tbody tr[id].r_connected:hover td { background-color:#BCFFAD }
++		table.users tbody tr[id].online td,
++		table.users tbody tr[id].online:hover td { background-color:#BFA }
++		table.users tbody tr[id].expired td,
++		table.users tbody tr[id].expired:hover td { background-color:#FBA }
++		table.readers tbody tr[id]:nth-child(odd) td,
++		table.users tbody tr[id]:nth-child(odd) td { background-image:linear-gradient(rgba(0,0,0,0.1),rgba(0,0,0,0.1)) }
++		table.readers tbody tr:hover td a,
++		table.users tbody tr:hover td a { color:#005BB2 }
 +
 +/* **************** 9. DIV */
 +/* pre_autoconf.html, pre_shutdown.html */
@@ -2119,7 +2105,7 @@ index 375e9a5f545f6840076e82f7fbddd935fb2102b5..cdb33067560074e42f9845d6175eddeb
  /* **************** WIKI HELP POPUP */
  #wikiPopup {
  	display:none;
-@@ -1299,4 +1956,5 @@ a.wiki-active {
+@@ -1299,4 +1942,5 @@ a.wiki-active {
  	outline:2px solid #ffcc00;
  	position:relative;
  	z-index:2
