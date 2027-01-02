@@ -73,18 +73,18 @@ a:hover {
 	color:#FF9E5F
 }
 /* logpage_debugmenu.html */
-a.debugl:link {
+a.debugl:link, a.sizeml:link {
 	margin:0 1px
 }
-a.debugl:hover, a.debugs:hover, a.debugls:hover{
+a.debugl:hover, a.debugs:hover, a.debugls:hover, a.sizeml:hover, a.sizemls:hover {
 	background-color:#A00;
 	color:#FFF
 }
 /* module-webif.c  */
-a.debugls:link {
+a.debugls:link, a.sizemls:link {
 	padding:1px 2px 2px
 }
-a.debugls:link, a.debugls:visited {
+a.debugls:link, a.debugls:visited, a.sizemls:link, a.sizemls:visited {
 	background-color:#A00;
 	color:#FFF
 }
@@ -741,18 +741,11 @@ svg#OSCam.OSCam_logo:hover{
 -ms-transform:rotate(0deg);
 transform:rotate(0deg);
 }
-
-
-}
 /* READERS and USERS items */
 div.groups {
 	cursor:default;
-	overflow:hidden;
 	margin:0 auto;
-	text-align:center;
-	word-wrap:none;
-	position:relative;
-	width:40px
+	text-align:center
 }
 /* footer.html */
 div.footer {
@@ -1430,24 +1423,23 @@ a[title*="expdate"] {
 }
 
 /* ################ MOBILE PHONES ################ */
-/* Mobile Phones PORTRAIT:
- * -----------------------
- * Samsung Galaxy S4 mini - only screen and (-webkit-device-pixel-ratio: 1.5)
- * Samsung Galaxy S3 - only screen and (-webkit-device-pixel-ratio: 2)
- * Nexus 5 - only screen and (min-width: 360px) and (orientation: portrait) and (-webkit-min-device-pixel-ratio: 3.0)
- * iPhone 4, 4S in portrait - only screen and (min-device-width: 320px) and (max-device-width: 480px) and (-webkit-device-pixel-ratio: 2) and (device-aspect-ratio: 2/3) and (orientation:portrait)
- * Test in PC - (device-width: 360px) and (device-height: 640px)
+/* All phones in portrait orientation. The width of the screen decides, not the
+ * width of the window, so that a small window on a desktop keeps its look.
+ * Needs the viewport setting in header_short.html.
  */
-@media	
-/*only screen and (-webkit-device-pixel-ratio: 1.5),
-only screen and (-webkit-device-pixel-ratio: 2),
-only screen and (min-width: 360px) and (orientation: portrait) and (-webkit-min-device-pixel-ratio: 3.0),
-only screen and (min-device-width: 320px) and (max-device-width: 480px) and (-webkit-device-pixel-ratio: 2) and (device-aspect-ratio: 2/3) and (orientation:portrait),*/
-screen and (device-width: 360px) and (device-height: 640px) {
+@media screen and (max-device-width: 600px) {
 
 /* **************** 1. BASIC DIVISION PAGES */
 	#content {
-		padding:100px 8px 300px
+		padding:10px 8px 170px
+	}
+	/* wide tables scroll on their own, the menus stay in place */
+	#content > form, div.info {
+		overflow-x:auto
+	}
+	table.status {
+		display:block;
+		overflow-x:auto
 	}
 
 /* **************** 2. BASIC SETTINGS - BODY,P,H4 */
@@ -1457,183 +1449,51 @@ h4 {
 }
 
 /* **************** 3. MAIN MENU */
-	/* checkbox for show/hide main menu */
-		#toggle:checked ~ #mainmenu {display:block;opacity:1}
-	/* label for checkbox */
-		.toggle {
-			display:block;
-			position:relative;
-			cursor:pointer;
-			-webkit-touch-callout:none;
-			-webkit-user-select:none;
-			user-select:none
-		}
-		.toggle:after {
-			content:'Main menu';
-			display:block;
-			width:100%;
-			padding:13px 50px;
-			background-color:#1E1F21;
-			text-align:center;
-			font-size:1.5em;
-			font-weight:700;
-			color:#FFF;
-			-webkit-transition: all 0.5s linear;
-			-moz-transition: all 0.5s linear;
-			-o-transition: all 0.5s linear;
-			transition: all 0.5s linear;
-			-webkit-box-sizing: border-box;
-			-moz-box-sizing: border-box;
-			box-sizing: border-box;
-
-			/* BOX SHADOW */
-			-webkit-box-shadow: 0 8px 6px -6px  rgba(50, 50, 50, 0.32);
-			-moz-box-shadow:    0 8px 6px -6px  rgba(50, 50, 50, 0.32);
-			box-shadow:         0 8px 6px -6px  rgba(50, 50, 50, 0.32)
-		}
-		.toggle:hover:after{
-			background: #000
-		}
-		#toggle:checked + .toggle:after{
-			content:'Close Menu';
-			color: #F00;
-			text-shadow: 1px 1px 2px #000;
-		}
-
-	/* main menu */
+	/* the menus wrap into several lines and scroll away with the page */
 		#main {
-			height:46px
+			position:relative;
+			height:auto;
+			padding:6px 0
 		}
-		#mainmenu, #mainmenu > li, #mainmenu > li > a{ 
-			height: auto
-		}
-		#mainmenu { 
-			display:none;
-			opacity:0;
-			width:100%;
-			position:absolute;
-			right:0;
-			padding-top:0;
-			margin-top:0
-		}
-		#mainmenu > li {
+		#mainmenu {
 			display:block;
-			width:100%;
+			height:auto;
+			margin:0 8px 0 62px;
+			padding:0;
+			text-align:left
+		}
+		#mainmenu li {
+			display:inline-block;
 			margin:0;
-			background:#666;
-			font-size:1.5em;
-			font-weight:400;
-			padding:10px
+			padding:8px 7px
 		}
-		li.menu a {
-			color:#FFF;
-			text-shadow:1px 1px 2px rgba(0, 0, 0, 1)
+		svg#OSCam.OSCam_logo,
+		svg#OSCam.OSCam_logo:hover {
+			position:absolute
 		}
-		li.menu_selected a {
-			color:#F00;
-			text-shadow:1px 1px 2px rgba(0, 0, 0, 1)
-		}
-		#mainmenu > li:last-child {
-			border-bottom:2px solid black;
-
-			/* BOX SHADOW */
-			-webkit-box-shadow: 0 8px 6px -6px  rgba(50, 50, 50, 0.32);
-			-moz-box-shadow:    0 8px 6px -6px  rgba(50, 50, 50, 0.32);
-			box-shadow:         0 8px 6px -6px  rgba(50, 50, 50, 0.32)
-		}
-		#mainmenu > li > a {
-			width:100%;
-			text-decoration:none;
-			-webkit-box-sizing:border-box;
-			-moz-box-sizing:border-box; 
-			box-sizing:border-box
-		}
-		span.span_notifier {
-			margin-left:5px;
-			font-weight:700
+		#main div.bottom_link {
+			top:auto;
+			bottom:6px
 		}
 
 /* **************** 4. SUBNAV */
-	/* checkbox for show/hide subnav */
-		#subtoggle:checked ~ #nav {display:block;opacity:1}
-	/* label for checkbox */
-		.subtoggle {
-			display:block;
-			position:relative;
-			cursor:pointer;
-			-webkit-touch-callout:none;
-			-webkit-user-select:none;
-			user-select:none
-		}
-		.subtoggle:after {
-			content:'SubMenu';
-			display:block;
-			width:100%;
-			padding:13px 50px;
-			background-color:#707070;
-			text-align:center;
-			font-size:1.5em;
-			font-weight:700;
-			color:#FFF;
-			-webkit-transition: all 0.5s linear;
-			-moz-transition: all 0.5s linear;
-			-o-transition: all 0.5s linear;
-			transition: all 0.5s linear;
-			-webkit-box-sizing: border-box;
-			-moz-box-sizing: border-box;
-			box-sizing: border-box;
-
-			/* BOX SHADOW */
-			-webkit-box-shadow: 0 8px 6px -6px  rgba(50, 50, 50, 0.32);
-			-moz-box-shadow:    0 8px 6px -6px  rgba(50, 50, 50, 0.32);
-			box-shadow:         0 8px 6px -6px  rgba(50, 50, 50, 0.32)
-		}
-		.subtoggle:hover:after{}
-		#subtoggle:checked + .subtoggle:after{
-			content:'Close SubMenu'
-	}
-
-	/* subnav */
 		#subnav {
-			top:45px;
-			padding:0;
-			border:none
+			position:relative;
+			top:0;
+			padding:4px 8px
 		}
-		#nav { 
-			display:none;
-			opacity:0;
-			width:100%;
-			position:absolute;
-			right:0;
-			padding-top:0;
-			margin-top:0
+		#nav {
+			height:auto
 		}
 		#nav > li {
-			display:block;
-			width:100%;
+			display:inline-block;
 			margin:0;
-			background:#EDEDED;
-			font-size:1.5em;
-			font-weight:400;
-			padding:10px
+			padding:8px 7px
 		}
-		#nav > li:last-child {
-			border-bottom: 2px solid black;
-			border-top: 1px solid #CFCFCF;
-
-			/* BOX SHADOW */
-			-webkit-box-shadow: 0 8px 6px -6px  rgba(50, 50, 50, 0.32);
-			-moz-box-shadow:    0 8px 6px -6px  rgba(50, 50, 50, 0.32);
-			box-shadow:         0 8px 6px -6px  rgba(50, 50, 50, 0.32)
-		}
-
 	/* set pollsetting in repsonsive design */
 		#nav li.pollselect {
 			display:block;
-			list-style:none;
-			position:static;
-			right:0;
-			font-size:1.3em
+			position:static
 		}
 
 /* **************** 5. TABLE */
@@ -1659,13 +1519,6 @@ table#cachexstats {
 	}
 	li.developed {
 		font-size:1.3em
-	}
-	li.styleauthor {
-		background-color: black;
-		padding:2px
-	}
-	li.styleauthor:after {
-		content:""
 	}
 
 /* **************** 7. TEXTAREA,SELECT,INPUT */
@@ -1729,19 +1582,19 @@ table#cachexstats {
 		}
 		/* For each odd "row" */
 		table.readers tr:nth-child(odd) td {background-color: #D3D3D3}
-		/* Label the data for table in readers */
+		/* Label the data for table in readers, hide all other columns, action buttons in the last line */
 		table.readers th:nth-child(1){height:30px;margin-bottom:5px}
-		table.readers td:nth-of-type(2):before { content: "Reader";font-weight:bold }   
-		table.readers td:nth-of-type(3):before { content: "Protocol";font-weight:bold }
-		table.readers td:nth-of-type(4):before { content: "Groups";font-weight:bold }
-		table.readers td:nth-of-type(5):before { content: "ECM OK";font-weight:bold }
-		table.readers td:nth-of-type(6):before { content: "ECM NOK";font-weight:bold }
-		
-		table.readers td:nth-child(1),table.readers td:nth-child(7),table.readers td:nth-child(8),
-		table.readers td:nth-child(9),table.readers td:nth-child(10),table.readers td:nth-child(11),
-		table.readers td:nth-child(12),table.readers td:nth-child(13),table.readers td:nth-child(14),
-		table.readers td:nth-child(15),table.readers td:nth-child(16),table.readers td:nth-child(17),
-		table.readers td:nth-child(18){ display:none }
+		table.readers td { display:none }
+		table.readers tbody tr[id] { display:flex;flex-wrap:wrap;justify-content:center }
+		table.readers td.readercol1,table.readers td.readercol20,table.readers td.readercol2,table.readers td.readercol3,table.readers td.readercol4,table.readers td.readercol5 { display:block;box-sizing:border-box;flex:0 0 100%;height:auto;min-height:23px }
+		table.readers td.readercol0,table.readers td.readercol13,table.readers td.readercol14,table.readers td.readercol15,table.readers td.readercol16,table.readers td.readercol17,table.readers td.readercol18 { display:block;order:1;flex:1 0 auto;height:auto;padding:8px 10px }
+		table.readers td.readercol0:empty,table.readers td.readercol13:empty,table.readers td.readercol14:empty,table.readers td.readercol15:empty,table.readers td.readercol16:empty,table.readers td.readercol17:empty,table.readers td.readercol18:empty { display:none }
+		table.readers td.readercol1:before { content: "Reader";font-weight:bold }
+		table.readers td.readercol20:before { content: "Status";font-weight:bold }
+		table.readers td.readercol2:before { content: "Protocol";font-weight:bold }
+		table.readers td.readercol3:before { content: "Groups";font-weight:bold }
+		table.readers td.readercol4:before { content: "ECM OK";font-weight:bold }
+		table.readers td.readercol5:before { content: "ECM NOK";font-weight:bold }
 
 
 	/* TABLE - TEST IN userconfig.html */
@@ -1793,24 +1646,20 @@ table#cachexstats {
 		}
 		/* For each odd "row" */
 		table.users tr:nth-child(odd) td {}
-		/* Label the data for table in users */
+		/* Label the data for table in users, hide all other columns, action buttons in the last line */
 		table.users th:nth-child(1){height:30px;margin-bottom:5px}
-		table.users td:nth-of-type(2):before { content: "User";font-weight:bold }
-		table.users td:nth-child(3) { height:1.8em; } 
-		table.users td:nth-of-type(3):before { content: "Status";font-weight:bold }
-		table.users td:nth-of-type(4):before { content: "Protocol";font-weight:bold }
-		table.users td:nth-of-type(7):before { content: "Last Channel";font-weight:bold }
-		table.users td:nth-of-type(9):before { content: "ECM OK";font-weight:bold }
-		table.users td:nth-of-type(10):before { content: "ECM NOK";font-weight:bold }
-		table.users td:nth-of-type(13):before { content: "ECM CACHE";font-weight:bold }
-		
-		table.users td:nth-child(1),table.users td:nth-child(5),table.users td:nth-child(6),
-		table.users td:nth-child(8),table.users td:nth-child(11),
-		table.users td:nth-child(12),table.users td:nth-child(14),
-		table.users td:nth-child(15),table.users td:nth-child(16),table.users td:nth-child(17),
-		table.users td:nth-child(18),table.users td:nth-child(19),table.users td:nth-child(20),
-		table.users td:nth-child(21),table.users td:nth-child(22),table.users td:nth-child(23),
-		table.users td:nth-child(24), table.users td:nth-child(25), table.users td:nth-child(26){ display:none }
+		table.users td { display:none }
+		table.users tbody tr[id] { display:flex;flex-wrap:wrap;justify-content:center }
+		table.users td.usercol1,table.users td.usercol2,table.users td.usercol4,table.users td.usercol6,table.users td.usercol9,table.users td.usercol10,table.users td.usercol14 { display:block;box-sizing:border-box;flex:0 0 100%;height:auto;min-height:23px }
+		table.users td.usercol0,table.users td.usercol23,table.users td.usercol24,table.users td.usercol25 { display:block;order:1;flex:1 0 auto;height:auto;padding:8px 10px }
+		table.users td.usercol0:empty,table.users td.usercol23:empty,table.users td.usercol24:empty,table.users td.usercol25:empty { display:none }
+		table.users td.usercol1:before { content: "User";font-weight:bold }
+		table.users td.usercol2:before { content: "Status";font-weight:bold }
+		table.users td.usercol4:before { content: "Protocol";font-weight:bold }
+		table.users td.usercol6:before { content: "Last Channel";font-weight:bold }
+		table.users td.usercol9:before { content: "ECM OK";font-weight:bold }
+		table.users td.usercol10:before { content: "ECM NOK";font-weight:bold }
+		table.users td.usercol14:before { content: "ECM CACHE";font-weight:bold }
 
 /* **************** 9. DIV */
 /* pre_autoconf.html, pre_shutdown.html */
@@ -1820,11 +1669,6 @@ div.warning {
 div.warning br {
 	display:none
 }
-/* **************** 10. OTHER SETTINGS */
-	/* Logo */
-		div.logo {
-			display:none
-		}	
 }
 
 /* hiding formatline for width of firstrow in config, readers and users / width in info */
@@ -1881,6 +1725,10 @@ td.servicescol1,td.servicescol2,td.servicescol3{border-top: 1px solid #000000}
 div.footer .top_link { color:#FFFFFF; padding-left:12px; position:absolute; font-weight:bold; bottom:5px; left:7px; z-index:0; }
 div.footer .top_link a { color:#FFFFFF; }
 div.footer .top_link a:hover { color:red; }
+div.bottom_link { padding-left:12px; position:absolute; font-weight:bold; top:6px; right:10px; text-shadow:1px 1px 1px #000; }
+div.bottom_link a { color:#FFFFFF; }
+div.bottom_link a:hover { color:red; }
+div.bottom_link a:before { content:"\25bc"; font-weight:normal; position:absolute; left:0; }
 div.footer .top_link a:before { color:#FFFFFF; content:"\25b2"; font-weight:normal; position:absolute; left:1px;}
 #livelog, div.extract pre{padding:10px;border-radius:5px;text-shadow:2px 2px 2px #000000;background-color:#333333;color:#FFFFFF;overflow: auto;}
 table.invisible tbody tr td,td.invisible tr td{border:0;}
