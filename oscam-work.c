@@ -296,6 +296,8 @@ void *work_thread(void *ptr)
 							}
 						break;
 					}
+					if(rc > 0)
+						{ reader_answered(reader); }
 					cl->last = time(NULL); // *********************************** TO BE REPLACE BY CS_FTIME() LATER ****************
 					idx = cl->reader->ph.c_recv_chk(cl, dcw, &rc, mbuf, rc);
 					if(idx < 0) { break; }  // no dcw received

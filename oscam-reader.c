@@ -949,6 +949,7 @@ static int32_t connect_address(struct s_reader *rdr)
 
 	if(client->is_udp)
 	{
+		rdr->no_answer = 1;
 		rdr->tcp_connected = 1;
 		return client->udp_fd;
 	}
@@ -991,6 +992,8 @@ static int32_t connect_address(struct s_reader *rdr)
 
 	setTCPTimeouts(client->udp_fd);
 	clear_block_delay(rdr);
+	rdr->answer_wait = 0;
+	rdr->no_answer = 1; // until reader_answered(): something else might listen there
 	client->last = client->login = time((time_t *)0);
 	client->last_caid = NO_CAID_VALUE;
 	client->last_provid = NO_PROVID_VALUE;
@@ -1015,7 +1018,49 @@ static bool reader_address_is_ipv6(struct s_reader *rdr, int32_t pos)
 {
 	return ((struct sockaddr *)&rdr->addr_list[pos])->sa_family == AF_INET6;
 }
+
+// IPv6 does not work, "again" tells that it did not before either
+static void ipv6_has_failed(struct s_reader *rdr, bool again)
+{
+	rdr->ipv6_failed = time(NULL);
+	if(!rdr->ipv6_retry)
+		{ rdr->ipv6_retry = IPV6_RETRY_FIRST; }
+	else if(again)
+		{ rdr->ipv6_retry = (rdr->ipv6_retry < IPV6_RETRY_MAX / 2) ? rdr->ipv6_retry * 2 : IPV6_RETRY_MAX; }
+}
 #endif
+
+static void next_reader_address(struct s_reader *rdr)
+{
+	if(rdr->addr_tried < MAX_HOST_ADDR)
+		{ rdr->addr_tried++; }
+	if(rdr->addr_count)
+		{ set_reader_address(rdr, (rdr->addr_pos + 1) % rdr->addr_count); }
+}
+
+// The address in use does not answer, which a connection that is accepted does not rule out
+static void address_without_answer(struct s_reader *rdr)
+{
+#ifdef IPV6SUPPORT
+	if(rdr->typ != R_CAMD35 && rdr->addr_count && reader_address_is_ipv6(rdr, rdr->addr_pos))
+		{ ipv6_has_failed(rdr, true); }
+#endif
+	rdr_log(rdr, "no valid answer from %s", cs_inet_ntoa(rdr->client->ip));
+	rdr->no_answer = 0;
+	next_reader_address(rdr);
+}
+
+// A valid answer came from the address in use: it is the server
+void reader_answered(struct s_reader *rdr)
+{
+	rdr->answer_wait = 0;
+	rdr->no_answer = 0;
+	rdr->addr_tried = 0;
+#ifdef IPV6SUPPORT
+	if(rdr->addr_count && reader_address_is_ipv6(rdr, rdr->addr_pos))
+		{ rdr->ipv6_retry = 0; }
+#endif
+}
 
 int32_t network_tcp_connection_open(struct s_reader *rdr)
 {
@@ -1053,6 +1098,11 @@ int32_t network_tcp_connection_open(struct s_reader *rdr)
 		return -1;
 	}
 
+	// The last connection ended without a valid answer: go on with the next address
+	if(rdr->typ != R_CAMD35 && rdr->no_answer && rdr->addr_count > 1)
+		{ address_without_answer(rdr); }
+	rdr->no_answer = 0;
+
 #ifdef IPV6SUPPORT
 	bool ipv6_tried = false, ipv6_again = false;
 	if(rdr->typ != R_CAMD35 && rdr->ipv6_retry && reader_address_is_ipv6(rdr, 0) && !reader_address_is_ipv6(rdr, rdr->addr_pos)
@@ -1069,19 +1119,9 @@ int32_t network_tcp_connection_open(struct s_reader *rdr)
 		handle = connect_address(rdr);
 #ifdef IPV6SUPPORT
 		if(reader_address_is_ipv6(rdr, rdr->addr_pos))
-		{
-			ipv6_tried = true;
-			if(handle >= 0)
-				{ rdr->ipv6_retry = 0; }
-		}
+			{ ipv6_tried = true; }
 		else if(handle >= 0 && ipv6_tried) // only IPv4 works
-		{
-			rdr->ipv6_failed = time(NULL);
-			if(!rdr->ipv6_retry)
-				{ rdr->ipv6_retry = IPV6_RETRY_FIRST; }
-			else if(ipv6_again)
-				{ rdr->ipv6_retry = (rdr->ipv6_retry < IPV6_RETRY_MAX / 2) ? rdr->ipv6_retry * 2 : IPV6_RETRY_MAX; }
-		}
+			{ ipv6_has_failed(rdr, ipv6_again); }
 #endif
 		if(handle >= 0)
 			{ return handle; }
@@ -1140,8 +1180,9 @@ void network_tcp_connection_close(struct s_reader *reader, char *reason)
 #endif
 }
 
-// The address in use of a udp server does not work: the next request opens a socket for the next one
-void network_udp_next_address(struct s_reader *reader)
+// The address in use does not work: the next request opens a socket for the next one. Unlike
+// network_tcp_connection_close() this keeps the requests that wait for an answer.
+void network_next_address(struct s_reader *reader)
 {
 	struct s_client *cl = reader->client;
 
@@ -1152,18 +1193,14 @@ void network_udp_next_address(struct s_reader *reader)
 		cl->pfd = 0;
 	}
 	reader->tcp_connected = 0;
-	reader->udp_wait = 0;
-	reader->udp_answered = 0;
-	if(reader->udp_tried < MAX_HOST_ADDR)
-		{ reader->udp_tried++; }
+	reader->answer_wait = 0;
 #ifdef CS_CACHEEX_AIO
 #if defined(MODULE_CAMD35) || defined(MODULE_CAMD35_TCP)
 	cl->c35_extmode = 0;
 #endif
 #endif
 
-	if(reader->addr_count)
-		{ set_reader_address(reader, (reader->addr_pos + 1) % reader->addr_count); }
+	address_without_answer(reader);
 }
 
 int32_t casc_process_ecm(struct s_reader *reader, ECM_REQUEST *er)

@@ -104,8 +104,8 @@ static int32_t __camd35_send(struct s_client *cl, uint8_t *buf, int32_t buflen, 
 		if(cl->reader && answer_awaited)
 		{
 			cl->reader->last_s = time(NULL);
-			if(!cl->reader->udp_wait)
-				{ cl->reader->udp_wait = cl->reader->last_s; }
+			if(!cl->reader->answer_wait)
+				{ cl->reader->answer_wait = cl->reader->last_s; }
 		}
 
 		if(cl->reader && !answer_awaited)
@@ -469,7 +469,7 @@ out:
 			break;
 
 		case -2:
-			if(cs_auth_client(client, 0, "unknown user"))
+			if(client->typ == 'c' && cs_auth_client(client, 0, "unknown user")) // a reader must not end here
 			{
 				cs_disconnect_client(client);
 			}
@@ -775,32 +775,32 @@ static void camd35_process_emm(uint8_t *buf, int buflen, int emmlen)
 	do_emm(cur_client(), &epg);
 }
 
-// seconds a udp reader waits for the first answer from an address before it tries the next one
-#ifndef UDP_FIRST_ANSWER
-#define UDP_FIRST_ANSWER 5
+// seconds a reader waits for the first answer from an address before it tries the next one
+#ifndef FIRST_ANSWER_WAIT
+#define FIRST_ANSWER_WAIT 5
 #endif
 
 /*
- * Tells if the address in use of a udp server doesn't answer. One that has answered before gets
- * reconnecttimeout, one that has not only UDP_FIRST_ANSWER seconds. Once all addresses were tried
+ * Tells if the address in use doesn't answer. One that has answered before gets
+ * reconnecttimeout, one that has not only FIRST_ANSWER_WAIT seconds. Once all addresses were tried
  * without an answer, the server is down rather than an address wrong, and there is no hurry.
  */
-static bool camd35_udp_silent(struct s_reader *rdr)
+static bool camd35_server_silent(struct s_reader *rdr)
 {
 	int32_t wait = rdr->tcp_rto;
 
-	if(!rdr->udp_wait)
+	if(!rdr->answer_wait)
 		{ return false; }
 
-	if(!rdr->udp_answered && rdr->addr_count > 1)
+	if(rdr->no_answer && rdr->addr_count > 1)
 	{
 		if(!wait)
 			{ wait = DEFAULT_TCP_RECONNECT_TIMEOUT; }
-		if(rdr->udp_tried < rdr->addr_count && wait > UDP_FIRST_ANSWER)
-			{ wait = UDP_FIRST_ANSWER; }
+		if(rdr->addr_tried < rdr->addr_count && wait > FIRST_ANSWER_WAIT)
+			{ wait = FIRST_ANSWER_WAIT; }
 	}
 
-	return wait && time(NULL) - rdr->udp_wait > wait;
+	return wait && time(NULL) - rdr->answer_wait > wait;
 }
 
 int32_t camd35_tcp_connect(struct s_client *cl)
@@ -811,10 +811,15 @@ int32_t camd35_tcp_connect(struct s_client *cl)
 
 		// The last send failed or the server doesn't answer: go on with its next address.
 		// The name is resolved again then, which also discovers the ip change of a dynamic ip server.
-		if(!IP_ISSET(SIN_GET_ADDR(cl->udp_sa)) || camd35_udp_silent(rdr))
+		if(!IP_ISSET(SIN_GET_ADDR(cl->udp_sa)) || camd35_server_silent(rdr))
 		{
-			network_udp_next_address(rdr);
+			network_next_address(rdr);
 		}
+	}
+	else if(cl->reader->tcp_connected && cl->reader->no_answer && cl->reader->addr_count > 1 && camd35_server_silent(cl->reader))
+	{
+		// Something accepts the connection but is not the server
+		network_next_address(cl->reader);
 	}
 
 	if(!cl->reader->tcp_connected) // client not connected
@@ -1143,9 +1148,6 @@ static int32_t camd35_recv_chk(struct s_client *client, uint8_t *dcw, int32_t *r
 	struct s_reader *rdr = client->reader;
 
 	rdr->last_g = time(NULL); // last receive is now
-	rdr->udp_wait = 0;
-	rdr->udp_answered = 1;
-	rdr->udp_tried = 0;
 
 	// reading CMD05 Emm request and set serial
 	if(buf[0] == 0x05 && buf[1] == 111)

@@ -1,0 +1,326 @@
+Subject: reader: leave addresses that do not answer
+
+A camd35 udp reader waited reconnecttimeout (30 s) for an answer before it
+tried the next address of its server. An address that has not answered at
+all yet now only gets 5 seconds (FIRST_ANSWER_WAIT). Once all addresses were
+tried without an answer, each gets reconnecttimeout again: the server is
+down then.
+
+The same goes for tcp readers: something else might accept the connection.
+If it ends without a valid answer, the next one goes to the next address.
+
+A request that can't be sent to an address goes to the next one at once
+instead of being lost.
+
+An unknown packet from a server does not end the camd35 reader thread.
+---
+ globals.h        |  4 +++-
+ module-camd35.c  | 51 +++++++++++++++++++++++++++++++++++++++++++--------
+ module-cccam.c   |  1 +
+ module-newcamd.c |  1 +
+ oscam-reader.c   | 74 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++-----------------
+ oscam-reader.h   |  3 ++-
+ oscam-work.c     |  2 ++
+ 7 files changed, 109 insertions(+), 27 deletions(-)
+
+diff --git a/globals.h b/globals.h
+index de84c782b0567b933c6b83194122f7fbef7d97eb..0e84cd7e1a2589cdc83acadb0a6da482ab8fde1c 100644
+--- a/globals.h
++++ b/globals.h
+@@ -1850,7 +1850,9 @@ struct s_reader										// contains device info, reader info and card info
+ 	time_t			ipv6_failed;					// when the reader had to use IPv4 because IPv6 failed
+ 	int32_t			ipv6_retry;						// seconds after that until IPv6 is tried again, 0 = IPv6 works
+ #endif
+-	time_t			udp_wait;						// udp: time of the first request without an answer since then
++	time_t			answer_wait;					// time of the first request without an answer since then
++	uint8_t			no_answer;						// the address in use has not answered yet
++	uint8_t			addr_tried;						// addresses given up since the last answer
+ 	struct timeb	tcp_block_connect_till;			// time tcp connect ist blocked
+ 	int32_t			tcp_block_delay;				// incrementing block time
+ 	time_t			last_g;							// get (if last_s-last_g>tcp_rto - reconnect )
+diff --git a/module-camd35.c b/module-camd35.c
+index f5e399bfb9a7f52e5e518fdf2c10ff4c0579b104..ffe0c7b45b4b5c84ed70b467c53f0c02c43eb8cb 100644
+--- a/module-camd35.c
++++ b/module-camd35.c
+@@ -104,8 +104,8 @@ static int32_t __camd35_send(struct s_client *cl, uint8_t *buf, int32_t buflen,
+ 		if(cl->reader && answer_awaited)
+ 		{
+ 			cl->reader->last_s = time(NULL);
+-			if(!cl->reader->udp_wait)
+-				{ cl->reader->udp_wait = cl->reader->last_s; }
++			if(!cl->reader->answer_wait)
++				{ cl->reader->answer_wait = cl->reader->last_s; }
+ 		}
+ 
+ 		if(cl->reader && !answer_awaited)
+@@ -469,7 +469,7 @@ out:
+ 			break;
+ 
+ 		case -2:
+-			if(cs_auth_client(client, 0, "unknown user"))
++			if(client->typ == 'c' && cs_auth_client(client, 0, "unknown user")) // a reader must not end here
+ 			{
+ 				cs_disconnect_client(client);
+ 			}
+@@ -775,6 +775,34 @@ static void camd35_process_emm(uint8_t *buf, int buflen, int emmlen)
+ 	do_emm(cur_client(), &epg);
+ }
+ 
++// seconds a reader waits for the first answer from an address before it tries the next one
++#ifndef FIRST_ANSWER_WAIT
++#define FIRST_ANSWER_WAIT 5
++#endif
++
++/*
++ * Tells if the address in use doesn't answer. One that has answered before gets
++ * reconnecttimeout, one that has not only FIRST_ANSWER_WAIT seconds. Once all addresses were tried
++ * without an answer, the server is down rather than an address wrong, and there is no hurry.
++ */
++static bool camd35_server_silent(struct s_reader *rdr)
++{
++	int32_t wait = rdr->tcp_rto;
++
++	if(!rdr->answer_wait)
++		{ return false; }
++
++	if(rdr->no_answer && rdr->addr_count > 1)
++	{
++		if(!wait)
++			{ wait = DEFAULT_TCP_RECONNECT_TIMEOUT; }
++		if(rdr->addr_tried < rdr->addr_count && wait > FIRST_ANSWER_WAIT)
++			{ wait = FIRST_ANSWER_WAIT; }
++	}
++
++	return wait && time(NULL) - rdr->answer_wait > wait;
++}
++
+ int32_t camd35_tcp_connect(struct s_client *cl)
+ {
+ 	if(cl->is_udp && cl->reader->tcp_connected)
+@@ -783,12 +811,16 @@ int32_t camd35_tcp_connect(struct s_client *cl)
+ 
+ 		// The last send failed or the server doesn't answer: go on with its next address.
+ 		// The name is resolved again then, which also discovers the ip change of a dynamic ip server.
+-		if(!IP_ISSET(SIN_GET_ADDR(cl->udp_sa))
+-			|| (rdr->tcp_rto && rdr->udp_wait && time(NULL) - rdr->udp_wait > rdr->tcp_rto))
++		if(!IP_ISSET(SIN_GET_ADDR(cl->udp_sa)) || camd35_server_silent(rdr))
+ 		{
+-			network_udp_next_address(rdr);
++			network_next_address(rdr);
+ 		}
+ 	}
++	else if(cl->reader->tcp_connected && cl->reader->no_answer && cl->reader->addr_count > 1 && camd35_server_silent(cl->reader))
++	{
++		// Something accepts the connection but is not the server
++		network_next_address(cl->reader);
++	}
+ 
+ 	if(!cl->reader->tcp_connected) // client not connected
+ 	{
+@@ -1067,7 +1099,11 @@ static int32_t camd35_send_ecm(struct s_client *client, ECM_REQUEST *er)
+ 	buf[19] = 0xFF;
+ 	memcpy(buf + 20, er->ecm, er->ecmlen);
+ 
+-	int32_t rc = (camd35_send(client, buf, 0) < 1) ? -1 : 0;
++	int32_t i, rc = (camd35_send(client, buf, 0) < 1) ? -1 : 0;
++
++	// udp: if the request can't be sent to this address, it goes to the next one at once
++	for(i = 1; rc < 0 && client->is_udp && i < client->reader->addr_count && camd35_tcp_connect(client); i++)
++		{ rc = (camd35_send(client, buf, 0) < 1) ? -1 : 0; }
+ 
+ 	NULLFREE(buf);
+ 	return rc;
+@@ -1112,7 +1148,6 @@ static int32_t camd35_recv_chk(struct s_client *client, uint8_t *dcw, int32_t *r
+ 	struct s_reader *rdr = client->reader;
+ 
+ 	rdr->last_g = time(NULL); // last receive is now
+-	rdr->udp_wait = 0;
+ 
+ 	// reading CMD05 Emm request and set serial
+ 	if(buf[0] == 0x05 && buf[1] == 111)
+diff --git a/module-cccam.c b/module-cccam.c
+index a2caadf75dd3b13ffc5c7d6937cc3c48f99b6f69..3741a5c6e748e4a6a181f41e68d71110b20e66c7 100644
+--- a/module-cccam.c
++++ b/module-cccam.c
+@@ -4865,6 +4865,7 @@ int32_t cc_cli_connect(struct s_client *cl)
+ 	rdr->card_status = CARD_NEED_INIT;
+ 	rdr->last_g = rdr->last_s = time((time_t *) 0);
+ 	rdr->tcp_connected = 1;
++	reader_answered(rdr);
+ 
+ 	cc->just_logged_in = 1;
+ 	cl->crypted = 1;
+diff --git a/module-newcamd.c b/module-newcamd.c
+index 994bcb937ae20e5a870ac1c5cb16eac23056c853..b89f64867ae9c10c8f0b6f69acb1b487958c6dd5 100644
+--- a/module-newcamd.c
++++ b/module-newcamd.c
+@@ -699,6 +699,7 @@ static int32_t connect_newcamd_server(void)
+ 	// 6. Set card inserted
+ 	cl->reader->tcp_connected = 2;
+ 	cl->reader->card_status = CARD_INSERTED;
++	reader_answered(cl->reader);
+ 	cl->reader->last_g = cl->reader->last_s = time((time_t *)0);
+ 
+ 	// Only after connect() on cl->udp_fd (Linux)
+diff --git a/oscam-reader.c b/oscam-reader.c
+index 221d72029f086feefed8e58e7db1c4056feb34de..8af70e4d10d5539a7a344ca8a327b6d109539bd5 100644
+--- a/oscam-reader.c
++++ b/oscam-reader.c
+@@ -953,6 +953,7 @@ static int32_t connect_address(struct s_reader *rdr)
+ 
+ 	if(client->is_udp)
+ 	{
++		rdr->no_answer = 1;
+ 		rdr->tcp_connected = 1;
+ 		return client->udp_fd;
+ 	}
+@@ -995,6 +996,8 @@ static int32_t connect_address(struct s_reader *rdr)
+ 
+ 	setTCPTimeouts(client->udp_fd);
+ 	clear_block_delay(rdr);
++	rdr->answer_wait = 0;
++	rdr->no_answer = 1; // until reader_answered(): something else might listen there
+ 	client->last = client->login = time((time_t *)0);
+ 	client->last_caid = NO_CAID_VALUE;
+ 	client->last_provid = NO_PROVID_VALUE;
+@@ -1019,7 +1022,49 @@ static bool reader_address_is_ipv6(struct s_reader *rdr, int32_t pos)
+ {
+ 	return ((struct sockaddr *)&rdr->addr_list[pos])->sa_family == AF_INET6;
+ }
++
++// IPv6 does not work, "again" tells that it did not before either
++static void ipv6_has_failed(struct s_reader *rdr, bool again)
++{
++	rdr->ipv6_failed = time(NULL);
++	if(!rdr->ipv6_retry)
++		{ rdr->ipv6_retry = IPV6_RETRY_FIRST; }
++	else if(again)
++		{ rdr->ipv6_retry = (rdr->ipv6_retry < IPV6_RETRY_MAX / 2) ? rdr->ipv6_retry * 2 : IPV6_RETRY_MAX; }
++}
++#endif
++
++static void next_reader_address(struct s_reader *rdr)
++{
++	if(rdr->addr_tried < MAX_HOST_ADDR)
++		{ rdr->addr_tried++; }
++	if(rdr->addr_count)
++		{ set_reader_address(rdr, (rdr->addr_pos + 1) % rdr->addr_count); }
++}
++
++// The address in use does not answer, which a connection that is accepted does not rule out
++static void address_without_answer(struct s_reader *rdr)
++{
++#ifdef IPV6SUPPORT
++	if(rdr->typ != R_CAMD35 && rdr->addr_count && reader_address_is_ipv6(rdr, rdr->addr_pos))
++		{ ipv6_has_failed(rdr, true); }
+ #endif
++	rdr_log(rdr, "no valid answer from %s", cs_inet_ntoa(rdr->client->ip));
++	rdr->no_answer = 0;
++	next_reader_address(rdr);
++}
++
++// A valid answer came from the address in use: it is the server
++void reader_answered(struct s_reader *rdr)
++{
++	rdr->answer_wait = 0;
++	rdr->no_answer = 0;
++	rdr->addr_tried = 0;
++#ifdef IPV6SUPPORT
++	if(rdr->addr_count && reader_address_is_ipv6(rdr, rdr->addr_pos))
++		{ rdr->ipv6_retry = 0; }
++#endif
++}
+ 
+ int32_t network_tcp_connection_open(struct s_reader *rdr)
+ {
+@@ -1057,6 +1102,11 @@ int32_t network_tcp_connection_open(struct s_reader *rdr)
+ 		return -1;
+ 	}
+ 
++	// The last connection ended without a valid answer: go on with the next address
++	if(rdr->typ != R_CAMD35 && rdr->no_answer && rdr->addr_count > 1)
++		{ address_without_answer(rdr); }
++	rdr->no_answer = 0;
++
+ #ifdef IPV6SUPPORT
+ 	bool ipv6_tried = false, ipv6_again = false;
+ 	if(rdr->typ != R_CAMD35 && rdr->ipv6_retry && reader_address_is_ipv6(rdr, 0) && !reader_address_is_ipv6(rdr, rdr->addr_pos)
+@@ -1073,19 +1123,9 @@ int32_t network_tcp_connection_open(struct s_reader *rdr)
+ 		handle = connect_address(rdr);
+ #ifdef IPV6SUPPORT
+ 		if(reader_address_is_ipv6(rdr, rdr->addr_pos))
+-		{
+-			ipv6_tried = true;
+-			if(handle >= 0)
+-				{ rdr->ipv6_retry = 0; }
+-		}
++			{ ipv6_tried = true; }
+ 		else if(handle >= 0 && ipv6_tried) // only IPv4 works
+-		{
+-			rdr->ipv6_failed = time(NULL);
+-			if(!rdr->ipv6_retry)
+-				{ rdr->ipv6_retry = IPV6_RETRY_FIRST; }
+-			else if(ipv6_again)
+-				{ rdr->ipv6_retry = (rdr->ipv6_retry < IPV6_RETRY_MAX / 2) ? rdr->ipv6_retry * 2 : IPV6_RETRY_MAX; }
+-		}
++			{ ipv6_has_failed(rdr, ipv6_again); }
+ #endif
+ 		if(handle >= 0)
+ 			{ return handle; }
+@@ -1144,8 +1184,9 @@ void network_tcp_connection_close(struct s_reader *reader, char *reason)
+ #endif
+ }
+ 
+-// The address in use of a udp server does not work: the next request opens a socket for the next one
+-void network_udp_next_address(struct s_reader *reader)
++// The address in use does not work: the next request opens a socket for the next one. Unlike
++// network_tcp_connection_close() this keeps the requests that wait for an answer.
++void network_next_address(struct s_reader *reader)
+ {
+ 	struct s_client *cl = reader->client;
+ 
+@@ -1156,15 +1197,14 @@ void network_udp_next_address(struct s_reader *reader)
+ 		cl->pfd = 0;
+ 	}
+ 	reader->tcp_connected = 0;
+-	reader->udp_wait = 0;
++	reader->answer_wait = 0;
+ #ifdef CS_CACHEEX_AIO
+ #if defined(MODULE_CAMD35) || defined(MODULE_CAMD35_TCP)
+ 	cl->c35_extmode = 0;
+ #endif
+ #endif
+ 
+-	if(reader->addr_count)
+-		{ set_reader_address(reader, (reader->addr_pos + 1) % reader->addr_count); }
++	address_without_answer(reader);
+ }
+ 
+ int32_t casc_process_ecm(struct s_reader *reader, ECM_REQUEST *er)
+diff --git a/oscam-reader.h b/oscam-reader.h
+index 7ade494430a644c6dfce633e9598a11dd5dd4f79..74082f5d6e172afd9f4836aa63232a46619c83b9 100644
+--- a/oscam-reader.h
++++ b/oscam-reader.h
+@@ -13,7 +13,8 @@ S_ENTITLEMENT *cs_add_entitlement(struct s_reader *rdr, uint16_t caid, uint32_t
+ void cs_clear_entitlement(struct s_reader *rdr);
+ 
+ int32_t hostResolve(struct s_reader *reader);
+-void network_udp_next_address(struct s_reader *reader);
++void network_next_address(struct s_reader *reader);
++void reader_answered(struct s_reader *reader);
+ int32_t network_tcp_connection_open(struct s_reader *);
+ void network_tcp_connection_close(struct s_reader *, char *);
+ void clear_block_delay(struct s_reader *rdr);
+diff --git a/oscam-work.c b/oscam-work.c
+index a8a57b04fa8203a95dbb11f6daad9957fafe9459..78db31282ab0f7eb7b30c26d795b971f1b64e020 100644
+--- a/oscam-work.c
++++ b/oscam-work.c
+@@ -296,6 +296,8 @@ void *work_thread(void *ptr)
+ 							}
+ 						break;
+ 					}
++					if(rc > 0)
++						{ reader_answered(reader); }
+ 					cl->last = time(NULL); // *********************************** TO BE REPLACE BY CS_FTIME() LATER ****************
+ 					idx = cl->reader->ph.c_recv_chk(cl, dcw, &rc, mbuf, rc);
+ 					if(idx < 0) { break; }  // no dcw received
